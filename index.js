@@ -1,11 +1,20 @@
-import makeWASocket, {
-  useMultiFileAuthState,
-  DisconnectReason,
-  fetchLatestBaileysVersion
-} from "@whiskeysockets/baileys";
+
+import * as baileys from "@whiskeysockets/baileys";
 import pino from "pino";
 import fs from "node:fs";
 import { config } from "./config.js";
+
+const makeWASocket =
+  baileys.default?.default ??
+  baileys.default ??
+  baileys.makeWASocket;
+
+const {
+  useMultiFileAuthState,
+  DisconnectReason,
+  fetchLatestBaileysVersion
+} = baileys;
+
 
 const DB_FILE = "./database.json";
 const db = fs.existsSync(DB_FILE)
