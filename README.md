@@ -23,12 +23,11 @@ Al primo avvio il codice di collegamento viene mostrato solo nel terminale. Inse
 ```sh
 cp .env.example .env
 # Modifica .env e assegna OWNER_NUMBER
-mkdir -p data
- docker compose up -d --build
- docker compose logs -f drain-bot
+docker compose up -d --build
+docker compose logs -f drain-bot
 ```
 
-Il bind mount `./data:/app/data` mantiene sessione e database anche quando il container viene ricreato, purché la directory `data` risieda su storage persistente. Fai backup cifrati della cartella e non inserirla nel repository. Se il deployment avviene su un provider, configura un volume persistente montato su `/app/data` e imposta le variabili d'ambiente nel pannello del provider, non nei file committati. Non eseguire più repliche contemporaneamente sullo stesso volume/sessione.
+Compose crea il volume Docker nominato `drain-data` e lo monta in `/app/data`, dove Baileys salva la sessione in `/app/data/session` e il bot salva le impostazioni in `/app/data/database.json`. Il volume resta disponibile tra riavvii e ricreazioni del container. Non usare `docker compose down -v` se vuoi conservare i dati: l'opzione `-v` elimina il volume. Per backup, esegui il backup del volume Docker e proteggilo come credenziale. Non eseguire più repliche contemporaneamente usando la stessa sessione.
 
 ## Hosting gratuito: cosa è realistico
 
@@ -40,7 +39,7 @@ Ho verificato le opzioni in base ai requisiti più importanti per questo bot: pr
 
 I limiti e i piani possono cambiare. Documentazione: [Render free services](https://render.com/docs/free), [Render persistent disks](https://render.com/docs/disks), [Koyeb pricing FAQ](https://www.koyeb.com/docs/faqs/pricing), [Oracle Cloud Free Tier FAQ](https://www.oracle.com/cloud/free/faq/).
 
-**Alternativa a costo zero, senza carta:** esegui il container su un computer o server che già possiedi e tieni acceso, con backup della directory `data`. Un cloud provider può essere usato soltanto se confermi personalmente che il piano corrente include storage persistente e non sospende il worker; non aggirare le sospensioni con ping automatici. Questa configurazione Docker è portabile ma non crea un account cloud né garantisce hosting gratuito.
+**Alternativa a costo zero, senza carta:** esegui il container su un computer o server che già possiedi e tieni acceso, con backup della directory/volume `data`. Un cloud provider può essere usato soltanto se confermi personalmente che il piano corrente include storage persistente e non sospende il worker; non aggirare le sospensioni con ping automatici. Questa configurazione Docker è portabile ma non crea un account cloud né garantisce hosting gratuito.
 
 Non usare GitHub Actions come processo di hosting permanente.
 

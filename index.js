@@ -209,6 +209,10 @@ async function start() {
         }
 
         const [rawCommand, ...args] = text.slice(config.prefix.length).split(/\s+/);
+        // Un messaggio composto dal solo prefisso non deve causare un errore
+        // non gestito nel listener asincrono.
+        if (!rawCommand) continue;
+
         const command = rawCommand.toLowerCase();
         const settings = isGroup(chat) ? groupSettings(chat) : null;
         const reply = body => sock.sendMessage(chat, { text: body }, { quoted: msg });
@@ -240,6 +244,7 @@ async function start() {
 .welcome on|off
 .warn @utente
 .kick @utente
+.confermakick
 
 Comandi di moderazione riservati agli amministratori.
 Il bot deve essere amministratore per eliminare messaggi o membri.`
