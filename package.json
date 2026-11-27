@@ -1,10 +1,14 @@
 {
   "name": "drain-bot",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "check": "node --check index.js && node --check config.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "6.7.18",

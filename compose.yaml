@@ -1,0 +1,14 @@
+services:
+  drain-bot:
+    build: .
+    container_name: drain-md-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - drain-data:/app/data
+
+volumes:
+  drain-data:
