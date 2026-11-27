@@ -20,6 +20,5 @@ jobs:
 
       - name: Install dependencies
         run: npm install
-
       - name: Check JavaScript syntax
-        run: npm run check
+        run: node --check index.js && node --check config.js
