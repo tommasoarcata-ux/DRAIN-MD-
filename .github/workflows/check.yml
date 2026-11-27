@@ -23,3 +23,7 @@ jobs:
 
       - name: Check JavaScript syntax
         run: npm run check
+
+
+      - name: Build Docker image
+        run: docker build -t drain-md .
