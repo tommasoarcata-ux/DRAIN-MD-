@@ -2,6 +2,7 @@ import * as baileys from "@whiskeysockets/baileys";
 import pino from "pino";
 import fs from "node:fs";
 import path from "node:path";
+import { createServer } from "node:http";
 import { config } from "./config.js";
 
 const makeWASocket =
@@ -42,7 +43,10 @@ function loadDB() {
 const db = loadDB();
 const pendingKick = new Map();
 let reconnectTimer;
+let reconnectAttempts = 0;
 let starting = false;
+let pairingCodeRequested = false;
+let loggedOut = false;
 
 function saveDB() {
   const temporaryFile = `${DB_FILE}.tmp`;
@@ -96,24 +100,31 @@ function findParticipant(metadata, jid) {
 }
 
 function scheduleReconnect() {
-  if (reconnectTimer) return;
+  if (reconnectTimer || loggedOut) return;
+  const delay = Math.min(1000 * (2 ** reconnectAttempts), 60_000);
+  reconnectAttempts += 1;
+  console.log(`Riconnessione WhatsApp tra ${Math.round(delay / 1000)} secondi.`);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined;
     start().catch(error => {
       console.error("Riconnessione fallita:", error.message);
       scheduleReconnect();
     });
-  }, 3000);
+  }, delay);
 }
 
 async function start() {
-  if (starting) return;
+  if (starting || loggedOut) return;
   starting = true;
 
   try {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    const { version } = await fetchLatestBaileysVersion();
+    if (!state.creds.registered && pairingCodeRequested) {
+      console.error("Sessione non registrata: non verrà generato un nuovo codice automaticamente.");
+      return;
+    }
 
+    const { version } = await fetchLatestBaileysVersion();
     const sock = makeWASocket({
       version,
       auth: state,
@@ -125,6 +136,7 @@ async function start() {
 
     sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
       if (connection === "open") {
+        reconnectAttempts = 0;
         if (reconnectTimer) clearTimeout(reconnectTimer);
         reconnectTimer = undefined;
         console.log("DRAIN BOT collegato.");
@@ -133,27 +145,33 @@ async function start() {
       if (connection === "close") {
         const code = lastDisconnect?.error?.output?.statusCode;
         if (code === DisconnectReason.loggedOut) {
-          console.error("Sessione disconnessa da WhatsApp. Elimina la sessione solo se vuoi collegare di nuovo il dispositivo.");
+          loggedOut = true;
+          console.error("Sessione disconnessa da WhatsApp. La sessione salvata non è stata modificata; nessun nuovo pairing automatico.");
           return;
         }
-        console.log("Connessione chiusa. Riconnessione tra 3 secondi...");
+        if (code === DisconnectReason.connectionReplaced) {
+          loggedOut = true;
+          console.error("Connessione WhatsApp sostituita da un'altra sessione. Riconnessione automatica sospesa.");
+          return;
+        }
         scheduleReconnect();
       }
     });
 
     // Il codice viene generato solo in esecuzione e non viene salvato nel repository.
-    if (!state.creds.registered) {
+    if (!state.creds.registered && !pairingCodeRequested) {
       if (!config.ownerNumber) {
         throw new Error("Imposta OWNER_NUMBER con il numero internazionale (solo cifre) prima del primo avvio.");
       }
 
+      pairingCodeRequested = true;
       try {
         await new Promise(resolve => setTimeout(resolve, 3000));
         const pairingCode = await sock.requestPairingCode(config.ownerNumber);
         console.log("CODICE DI COLLEGAMENTO (non condividerlo):", pairingCode);
         console.log("Inserisci il codice in WhatsApp > Dispositivi collegati.");
       } catch (error) {
-        console.error("Errore codice di collegamento:", error.message);
+        console.error("Errore codice di collegamento. Non verrà richiesto di nuovo automaticamente:", error.message);
       }
     }
 
@@ -209,8 +227,6 @@ async function start() {
         }
 
         const [rawCommand, ...args] = text.slice(config.prefix.length).split(/\s+/);
-        // Un messaggio composto dal solo prefisso non deve causare un errore
-        // non gestito nel listener asincrono.
         if (!rawCommand) continue;
 
         const command = rawCommand.toLowerCase();
@@ -374,7 +390,34 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
   }
 }
 
-start().catch(error => {
-  console.error("Avvio fallito:", error);
-  process.exitCode = 1;
+const port = Number.parseInt(process.env.PORT || "3000", 10);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("PORT deve essere un numero di porta valido.");
+}
+
+const server = createServer((request, response) => {
+  if (request.method === "GET" && request.url === "/health") {
+    response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify({ status: "ok" }));
+    return;
+  }
+  response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+  response.end("Not found");
 });
+
+server.listen(port, "0.0.0.0", () => {
+  console.log(`Health server in ascolto sulla porta ${port}.`);
+  start().catch(error => {
+    console.error("Avvio WhatsApp fallito:", error);
+    scheduleReconnect();
+  });
+});
+
+function shutdown() {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
