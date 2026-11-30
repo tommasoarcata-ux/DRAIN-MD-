@@ -107,11 +107,43 @@ function isOwner(jid) {
     jidNumber(jid) === config.ownerNumber;
 }
 
+
 function getText(msg) {
   const content =
     baileys.normalizeMessageContent?.(msg.message) ??
     msg.message ??
     {};
+
+  return (
+    content.conversation ??
+    content.extendedTextMessage?.text ??
+    content.imageMessage?.caption ??
+    content.videoMessage?.caption ??
+    content.documentMessage?.caption ??
+    ""
+  );
+}
+
+  
+function containsLink(value = "") {
+  const text = value
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "");
+
+  const expanded = text
+    .replace(/\[\s*dot\s*\]|\(\s*dot\s*\)|\[\s*\.\s*\]|\(\s*\.\s*\)/gi, ".")
+    .replace(/\s*\.\s*/g, ".");
+
+  const compact = text.replace(/\s+/g, "");
+
+  return (
+    /https?:\/\//i.test(compact) ||
+    /www\./i.test(expanded) ||
+    /chat\.whatsapp\.com/i.test(expanded) ||
+    /(?:^|[\s([{])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s]*)?/i.test(expanded)
+  );
+}
+
 
   return (
     content.conversation ??
