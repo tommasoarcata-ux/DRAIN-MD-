@@ -139,8 +139,20 @@ function isAdminParticipant(participant) {
   return Boolean(participant?.admin || participant?.superadmin);
 }
 
-function findParticipant(metadata, jid) {
-  if (!metadata?.participants || !jid) return undefined;
+
+function isAdminParticipant(participant) {
+  return Boolean(
+    participant?.admin === "admin" ||
+    participant?.admin === "superadmin" ||
+    participant?.isAdmin ||
+    participant?.isSuperAdmin
+  );
+}
+
+function findParticipant(metadata, ...jids) {
+  if (!metadata?.participants) return undefined;
+
+  const wanted = jids.filter(Boolean);
 
   return metadata.participants.find(participant => {
     const identities = [
@@ -150,9 +162,32 @@ function findParticipant(metadata, jid) {
       participant.phoneNumber
     ].filter(Boolean);
 
-    return identities.some(identity => sameJid(identity, jid));
+    return wanted.some(jid =>
+      identities.some(identity => {
+        if (identity === jid) return true;
+
+        try {
+          return Boolean(
+            baileys.areJidsSameUser?.(identity, jid)
+          );
+        } catch {
+          return false;
+        }
+      })
+    );
   });
 }
+
+function findBotParticipant(metadata, sock) {
+  return findParticipant(
+    metadata,
+    sock.user?.id,
+    sock.user?.lid,
+    sock.user?.phoneNumber,
+    sock.user?.jid
+  );
+}
+
 
 function findBotParticipant(metadata, sock) {
   const identities = [
