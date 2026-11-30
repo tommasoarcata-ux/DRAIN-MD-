@@ -100,31 +100,45 @@ function participantJids(participant) {
     participant?.id,
     participant?.jid,
     participant?.phoneNumber,
+    participant?.phoneNumberJid,
     participant?.pn,
     participant?.lid,
     participant?.lidJid,
-    participant?.phoneNumberJid
+    participant?.phoneNumber?.jid,
+    participant?.lid?.jid
   ].filter(value => typeof value === "string" && value.length > 0);
 }
 
-function jidsMatch(left, right) {
+function sameJid(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || !left || !right) return false;
   if (left === right) return true;
+
   if (typeof baileys.areJidsSameUser === "function") {
     try {
       if (baileys.areJidsSameUser(left, right)) return true;
     } catch {
-      // Malformed/unrecognized identifiers are not considered equal.
+      // Malformed or unsupported identifiers are not considered equal.
     }
   }
-  return false;
+
+  // Device-qualified JIDs can differ before the server suffix; never equate
+  // different namespaces here (for example, PN and LID) by their local part.
+  const [leftUser, leftServer] = left.split("@");
+  const [rightUser, rightServer] = right.split("@");
+  return Boolean(leftServer && leftServer === rightServer) &&
+    leftUser.split(":")[0] === rightUser.split(":")[0];
 }
 
 function findParticipant(metadata, jid, alternateJids = []) {
   if (!Array.isArray(metadata?.participants)) return undefined;
-  const wanted = [jid, ...alternateJids].filter(value => typeof value === "string" && value.length > 0);
+  const requestedJids = [jid, ...alternateJids]
+    .filter(value => typeof value === "string" && value.length > 0);
+
   return metadata.participants.find(participant => {
-    const known = participantJids(participant);
-    return wanted.some(candidate => known.some(value => jidsMatch(value, candidate)));
+    const knownJids = participantJids(participant);
+    return requestedJids.some(requested =>
+      knownJids.some(known => sameJid(known, requested))
+    );
   });
 }
 
@@ -367,12 +381,19 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
 
             case "kick": {
               if (!isGroup(chat)) return reply("Solo nei gruppi.");
-              if (!(await isAdmin()) && !isOwner(sender)) return reply("Solo amministratori.");
               const target = mentioned(msg)[0];
               if (!target) return reply("Uso: .kick @utente");
-              if (!(await botIsAdmin())) return reply("Devo essere amministratore del gruppo.");
 
+              // Fetch one fresh participant snapshot and use it for all permission checks.
               const metadata = await sock.groupMetadata(chat);
+              const requester = findParticipant(metadata, sender, senderAlternates);
+              if (!isAdminParticipant(requester) && !isOwner(sender)) {
+                return reply("Solo amministratori.");
+              }
+
+              const bot = findParticipant(metadata, sock.user.id, [sock.user.lid, sock.user.phoneNumber]);
+              if (!isAdminParticipant(bot)) return reply("Devo essere amministratore del gruppo.");
+
               const targetMetadata = findParticipant(metadata, target);
               if (!targetMetadata) return reply("Utente non trovato nel gruppo.");
               if (isAdminParticipant(targetMetadata)) return reply("Non posso rimuovere un amministratore.");
