@@ -378,9 +378,113 @@ async function start() {
         const sender =
           msg.key.participant ?? msg.key.remoteJid;
 
-        const text = getText(msg).trim();
+        
+const text = getText(msg).trim();
 
-        if (!text.startsWith(config.prefix)) {
+// ANTI-LINK: controllo prima dei comandi
+if (
+  isGroup(chat) &&
+  groupSettings(chat).antilink &&
+  containsLink(text)
+) {
+  try {
+    const metadata = await sock.groupMetadata(chat);
+
+    const bot = findBotParticipant(metadata, sock);
+
+    const senderParticipant = findParticipant(
+      metadata,
+      sender,
+      msg.key.participantAlt
+    );
+
+    // Gli amministratori possono inviare link
+    if (isAdminParticipant(senderParticipant)) {
+      // Continua con il normale controllo dei comandi
+    } else {
+      if (!isAdminParticipant(bot)) {
+        console.warn("ANTI-LINK: il bot non è amministratore.");
+      } else {
+        await sock.sendMessage(chat, {
+          delete: msg.key
+        });
+
+        await sock.sendMessage(chat, {
+          text: "Link non consentito: messaggio rimosso."
+        });
+      }
+
+      continue;
+    }
+  } catch (error) {
+    console.error("ANTI-LINK ERROR:", error.message);
+    continue;
+  }
+}
+
+if (!text.startsWith(config.prefix)) {
+```
+
+Questo controllo copre anche i messaggi con link che iniziano con il prefisso dei comandi. Gli amministratori vengono esclusi dal filtro.
+
+# 3. Cosa possiamo imparare dagli altri bot
+
+Ho confrontato il comportamento atteso con la struttura di Baileys e ho cercato progetti open source analoghi.
+
+- **Baileys ufficiale:** distingue gli identificativi PN e LID e prevede proprietà alternative per i partecipanti. È il riferimento più importante per sistemare i confronti. <Cite refs={["turn832686search1","turn832686search2","turn832686search9"]}/>
+- **CCR BOT MD:** dichiara di avere comandi `kick` e `antilink`, ma il README da solo non basta per attribuirgli una specifica implementazione interna. <Cite refs={["turn204293search0"]}/>
+- **Falcon-MD:** non ho trovato una versione del codice sufficientemente verificabile per attribuirgli un pattern preciso.
+
+I pattern che adotterei sono:
+1. Metadati aggiornati prima delle operazioni di moderazione.
+2. Confronto tra identità principali e alternative, senza eliminare il suffisso del JID.
+3. Verifica dei permessi sia quando viene richiesto il kick sia quando viene confermato.
+4. Filtro link prima del dispatch dei comandi.
+5. Estrazione del testo da tutti i tipi di messaggio supportati.
+
+# 4. Come verificare le correzioni
+
+Dopo aver modificato `index.js`, esegui questi test in un gruppo di prova:
+
+| Test | Risultato atteso |
+|---|---|
+| `.kick @utente` da amministratore | Richiesta di conferma |
+| `.kick @utente` da membro | Rifiutato |
+| Kick senza bot amministratore | Rifiutato |
+| Kick di un amministratore | Rifiutato |
+| `.antilink on` | Anti-link attivo |
+| `https://example.com` | Rilevato |
+| `www.example.com` | Rilevato |
+| `chat.whatsapp.com/...` | Rilevato |
+| Link in didascalia di immagine | Rilevato |
+| Link inviato da amministratore | Consentito |
+
+Per controllare il formato degli identificativi, aggiungi temporaneamente questo log nel controllo dei partecipanti:
+
+```js
+console.log("PARTICIPANT DEBUG:", {
+  addressingMode: metadata.addressingMode,
+  sender,
+  senderAlt: msg.key.participantAlt,
+  participants: metadata.participants.map(p => ({
+    id: p.id,
+    lid: p.lid,
+    admin: p.admin,
+    isAdmin: p.isAdmin,
+    isSuperAdmin: p.isSuperAdmin
+  }))
+});
+```
+
+Non pubblicare questi log: contengono identificativi degli utenti.
+
+---
+
+## Il prossimo passo
+
+Ho già individuato i punti da modificare nel tuo `index.js`, ma non ho ancora applicato modifiche al repository.
+
+**Possiamo procedere con una modifica mirata del branch `copilot/modernize-drain-md-node20`, lasciando invariati tutti gli altri comandi del bot.**
           if (
             isGroup(chat) &&
             groupSettings(chat).antilink &&
