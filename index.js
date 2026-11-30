@@ -1,4 +1,3 @@
-
 import * as baileys from "@whiskeysockets/baileys";
 import pino from "pino";
 import fs from "node:fs";
@@ -90,9 +89,7 @@ function sameJid(a, b) {
     ) {
       return true;
     }
-  } catch {
-    // Continua con il confronto alternativo.
-  }
+  } catch {}
 
   const [userA, serverA] = a.split("@");
   const [userB, serverB] = b.split("@");
@@ -157,6 +154,21 @@ function findParticipant(metadata, jid) {
   });
 }
 
+function findBotParticipant(metadata, sock) {
+  const identities = [
+    sock.user?.id,
+    sock.user?.lid,
+    sock.user?.phoneNumber,
+    sock.user?.jid
+  ].filter(Boolean);
+
+  for (const identity of identities) {
+    const participant = findParticipant(metadata, identity);
+    if (participant) return participant;
+  }
+
+  return undefined;
+}
 function scheduleReconnect() {
   if (reconnectTimer || loggedOut) return;
 
@@ -258,7 +270,6 @@ async function start() {
           "Codice di collegamento generato. Non condividerlo."
         );
 
-        // Non stampare il codice nei log.
         void pairingCode;
       } catch (error) {
         console.error(
@@ -312,15 +323,8 @@ async function start() {
             try {
               const metadata = await sock.groupMetadata(chat);
 
-              const bot = findParticipant(
-                metadata,
-                sock.user?.id
-              );
-
-              const senderMetadata = findParticipant(
-                metadata,
-                sender
-              );
+              const bot = findBotParticipant(metadata, sock);
+              const senderMetadata = findParticipant(metadata, sender);
 
               if (
                 isAdminParticipant(bot) &&
@@ -375,14 +379,20 @@ async function start() {
 
           const metadata = await sock.groupMetadata(chat);
 
-          return isAdminParticipant(
-            findParticipant(metadata, sock.user?.id)
-          );
+          const bot = findBotParticipant(metadata, sock);
+
+          console.log("BOT ADMIN CHECK:", {
+            found: Boolean(bot),
+            admin: bot?.admin ?? false,
+            superadmin: bot?.superadmin ?? false
+          });
+
+          return isAdminParticipant(bot);
         };
 
         try {
           switch (command) {
-            case "menu":
+                          case "menu":
             case "help":
               await reply(
 `${config.botName} V1.0
@@ -549,7 +559,9 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
               }
 
               if (!(await botIsAdmin())) {
-                return reply("Devo essere amministratore del gruppo.");
+                return reply(
+                  "Non riesco a verificare i permessi amministratore del bot. Controlla i log BOT ADMIN CHECK."
+                );
               }
 
               const metadata = await sock.groupMetadata(chat);
@@ -575,124 +587,92 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
 
               break;
             }
-
-            case "confermakick": {
-              const pending = pendingKick.get(chat);
-
-              if (
-                !pending ||
-                pending.requester !== sender ||
-                pending.expires < Date.now()
-              ) {
-                pendingKick.delete(chat);
-
-                return reply(
-                  "Nessuna rimozione in attesa o conferma scaduta."
-                );
+                          case "confermakick": {
+              if (!isGroup(chat)) {
+                return reply("Solo nei gruppi.");
               }
 
               if (!(await isAdmin()) && !isOwner(sender)) {
                 return reply("Solo amministratori.");
               }
 
-              if (!(await botIsAdmin())) {
-                return reply("Devo essere amministratore del gruppo.");
-              }
+              const pending = pendingKick.get(chat);
 
-              const metadata = await sock.groupMetadata(chat);
-
-              const targetMetadata =
-                findParticipant(metadata, pending.target);
-
-              if (
-                !targetMetadata ||
-                isAdminParticipant(targetMetadata)
-              ) {
+              if (!pending || pending.expires < Date.now()) {
                 pendingKick.delete(chat);
-
-                return reply(
-                  "L'utente non è più rimovibile."
-                );
+                return reply("Nessuna rimozione in attesa.");
               }
 
-              await sock.groupParticipantsUpdate(
-                chat,
-                [targetMetadata.id],
-                "remove"
-              );
+              if (pending.requester !== sender) {
+                return reply("Solo chi ha richiesto il kick può confermarlo.");
+              }
 
-              pendingKick.delete(chat);
+              if (!(await botIsAdmin())) {
+                return reply("Il bot non risulta amministratore.");
+              }
 
-              await reply("Rimozione eseguita.");
+              try {
+                await sock.groupParticipantsUpdate(
+                  chat,
+                  [pending.target],
+                  "remove"
+                );
+
+                pendingKick.delete(chat);
+                await reply("Utente rimosso dal gruppo.");
+              } catch (error) {
+                console.error("KICK ERROR:", error);
+                await reply("Non sono riuscito a rimuovere l'utente.");
+              }
+
               break;
             }
 
             default:
-              break;
+              await reply("Comando non riconosciuto. Usa .menu");
           }
         } catch (error) {
-          console.error("Errore comando:", error.message);
-
-          await reply(
-            "Si è verificato un errore. Controlla i permessi del bot."
-          );
+          console.error("COMMAND ERROR:", error);
+          await reply("Si è verificato un errore durante il comando.");
         }
       }
     });
+  } catch (error) {
+    console.error("Avvio WhatsApp fallito:", error);
+    scheduleReconnect();
   } finally {
     starting = false;
   }
 }
 
-const port = Number.parseInt(
-  process.env.PORT || "3000",
-  10
-);
-
-if (!Number.isInteger(port) || port < 1 || port > 65535) {
-  throw new Error("PORT deve essere un numero valido.");
-}
-
-const server = createServer((request, response) => {
-  if (
-    request.method === "GET" &&
-    request.url === "/health"
-  ) {
-    response.writeHead(200, {
-      "content-type": "application/json; charset=utf-8"
+const server = createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, {
+      "Content-Type": "application/json"
     });
-
-    response.end(JSON.stringify({ status: "ok" }));
+    res.end(JSON.stringify({
+      status: "ok",
+      bot: config.botName
+    }));
     return;
   }
 
-  response.writeHead(404, {
-    "content-type": "text/plain; charset=utf-8"
+  res.writeHead(200, {
+    "Content-Type": "text/plain"
   });
-
-  response.end("Not found");
+  res.end("DRAIN BOT online");
 });
 
-server.listen(port, "0.0.0.0", () => {
-  console.log(
-    `Health server in ascolto sulla porta ${port}.`
-  );
-
-  start().catch(error => {
-    console.error("Avvio WhatsApp fallito:", error);
-    scheduleReconnect();
-  });
+server.listen(process.env.PORT || 10000, "0.0.0.0", () => {
+  console.log("Health server avviato.");
 });
 
-function shutdown() {
-  if (reconnectTimer) {
-    clearTimeout(reconnectTimer);
-  }
-
+process.on("SIGTERM", () => {
+  console.log("Arresto richiesto.");
+  try {
+    sock?.end?.(new Error("SIGTERM"));
+  } catch {}
   server.close(() => process.exit(0));
+});
 
-  setTimeout(() => process.exit(1), 10000).unref();
-}
-
-process.once("SIGTERM", shutdown);
-process.once("SIGINT", shutdown);
+start();
