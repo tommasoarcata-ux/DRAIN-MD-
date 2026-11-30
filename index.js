@@ -577,50 +577,59 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
               break;
             }
 
-            case "kick": {
-              if (!isGroup(chat)) {
-                return reply("Solo nei gruppi.");
-              }
+            
+case "kick": {
+  if (!isGroup(chat)) {
+    return reply("Solo nei gruppi.");
+  }
 
-              if (!(await isAdmin()) && !isOwner(sender)) {
-                return reply("Solo amministratori.");
-              }
+  const target = mentioned(msg)[0];
 
-              const target = mentioned(msg)[0];
+  if (!target) {
+    return reply("Uso: .kick @utente");
+  }
 
-              if (!target) {
-                return reply("Uso: .kick @utente");
-              }
+  const metadata = await sock.groupMetadata(chat);
 
-              if (!(await botIsAdmin())) {
-                return reply(
-                  "Non riesco a verificare i permessi amministratore del bot. Controlla i log BOT ADMIN CHECK."
-                );
-              }
+  const requester = findParticipant(
+    metadata,
+    sender,
+    msg.key.participantAlt
+  );
 
-              const metadata = await sock.groupMetadata(chat);
-              const targetMetadata = findParticipant(metadata, target);
+  const bot = findBotParticipant(metadata, sock);
 
-              if (!targetMetadata) {
-                return reply("Utente non trovato nel gruppo.");
-              }
+  if (!isAdminParticipant(requester) && !isOwner(sender)) {
+    return reply("Solo amministratori.");
+  }
 
-              if (isAdminParticipant(targetMetadata)) {
-                return reply("Non posso rimuovere un amministratore.");
-              }
+  if (!isAdminParticipant(bot)) {
+    return reply("Il bot non risulta amministratore.");
+  }
 
-              pendingKick.set(chat, {
-                target: targetMetadata.id,
-                requester: sender,
-                expires: Date.now() + 30000
-              });
+  const targetMetadata = findParticipant(metadata, target);
 
-              await reply(
-                "Confermi la rimozione dell'utente? Rispondi con .confermakick entro 30 secondi."
-              );
+  if (!targetMetadata) {
+    return reply("Utente non trovato nel gruppo.");
+  }
 
-              break;
-            }
+  if (isAdminParticipant(targetMetadata)) {
+    return reply("Non posso rimuovere un amministratore.");
+  }
+
+  pendingKick.set(chat, {
+    target: targetMetadata.id,
+    requester: sender,
+    expires: Date.now() + 30000
+  });
+
+  await reply(
+    "Confermi la rimozione dell'utente? Rispondi con .confermakick entro 30 secondi."
+  );
+
+  break;
+}
+
                           case "confermakick": {
               if (!isGroup(chat)) {
                 return reply("Solo nei gruppi.");
