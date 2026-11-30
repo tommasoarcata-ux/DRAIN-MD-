@@ -266,11 +266,10 @@ async function start() {
         const pairingCode =
           await sock.requestPairingCode(config.ownerNumber);
 
-        console.log(
-          "Codice di collegamento generato. Non condividerlo."
-        );
-
-        void pairingCode;
+       console.log(
+  "CODICE DI COLLEGAMENTO (NON CONDIVIDERE):",
+  pairingCode
+);
       } catch (error) {
         console.error(
           "Errore codice di collegamento:",
