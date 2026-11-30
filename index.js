@@ -3,6 +3,7 @@ import pino from "pino";
 import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
+import { performance } from "node:perf_hooks";
 import { config } from "./config.js";
 
 const makeWASocket =
@@ -94,9 +95,37 @@ function isAdminParticipant(participant) {
   return Boolean(participant?.admin || participant?.superadmin);
 }
 
-function findParticipant(metadata, jid) {
-  return metadata.participants.find(participant => participant.id === jid) ??
-    metadata.participants.find(participant => jidNumber(participant.id) === jidNumber(jid));
+function participantJids(participant) {
+  return [
+    participant?.id,
+    participant?.jid,
+    participant?.phoneNumber,
+    participant?.pn,
+    participant?.lid,
+    participant?.lidJid,
+    participant?.phoneNumberJid
+  ].filter(value => typeof value === "string" && value.length > 0);
+}
+
+function jidsMatch(left, right) {
+  if (left === right) return true;
+  if (typeof baileys.areJidsSameUser === "function") {
+    try {
+      if (baileys.areJidsSameUser(left, right)) return true;
+    } catch {
+      // Malformed/unrecognized identifiers are not considered equal.
+    }
+  }
+  return false;
+}
+
+function findParticipant(metadata, jid, alternateJids = []) {
+  if (!Array.isArray(metadata?.participants)) return undefined;
+  const wanted = [jid, ...alternateJids].filter(value => typeof value === "string" && value.length > 0);
+  return metadata.participants.find(participant => {
+    const known = participantJids(participant);
+    return wanted.some(candidate => known.some(value => jidsMatch(value, candidate)));
+  });
 }
 
 function scheduleReconnect() {
@@ -202,6 +231,7 @@ async function start() {
         if (!chat) continue;
 
         const sender = msg.key.participant ?? msg.key.remoteJid;
+        const senderAlternates = [msg.key.participantAlt, msg.key.participantPn, msg.key.participantLid];
         const text = getText(msg).trim();
 
         if (!text.startsWith(config.prefix)) {
@@ -212,8 +242,8 @@ async function start() {
           ) {
             try {
               const metadata = await sock.groupMetadata(chat);
-              const bot = findParticipant(metadata, sock.user.id);
-              const senderMetadata = findParticipant(metadata, sender);
+              const bot = findParticipant(metadata, sock.user.id, [sock.user.lid, sock.user.phoneNumber]);
+              const senderMetadata = findParticipant(metadata, sender, senderAlternates);
 
               if (isAdminParticipant(bot) && !isAdminParticipant(senderMetadata)) {
                 await sock.sendMessage(chat, { delete: msg.key });
@@ -236,12 +266,12 @@ async function start() {
         const isAdmin = async () => {
           if (!isGroup(chat)) return false;
           const metadata = await sock.groupMetadata(chat);
-          return isAdminParticipant(findParticipant(metadata, sender));
+          return isAdminParticipant(findParticipant(metadata, sender, senderAlternates));
         };
 
         const botIsAdmin = async () => {
           const metadata = await sock.groupMetadata(chat);
-          return isAdminParticipant(findParticipant(metadata, sock.user.id));
+          return isAdminParticipant(findParticipant(metadata, sock.user.id, [sock.user.lid, sock.user.phoneNumber]));
         };
 
         try {
@@ -267,9 +297,11 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
               );
               break;
 
-            case "ping":
-              await reply("Pong! DRAIN BOT è attivo.");
+            case "ping": {
+              const startedAt = performance.now();
+              await reply(`.PONG ${(performance.now() - startedAt).toFixed(3)}ms ⚡️`);
               break;
+            }
 
             case "alive":
               await reply(`${config.botName} è online.`);
