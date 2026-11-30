@@ -29,3 +29,5 @@ jobs:
         run: docker build -t drain-md .
       - name: Check JavaScript syntax
         run: node --check index.js && node --check config.js
+      - name: Check Meta Cloud API
+        run: cd meta-cloud-api && npm run check

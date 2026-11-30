@@ -2,6 +2,8 @@ import * as baileys from "@whiskeysockets/baileys";
 import pino from "pino";
 import fs from "node:fs";
 import path from "node:path";
+import { createServer } from "node:http";
+import { performance } from "node:perf_hooks";
 import { config } from "./config.js";
 
 const makeWASocket =
@@ -42,7 +44,10 @@ function loadDB() {
 const db = loadDB();
 const pendingKick = new Map();
 let reconnectTimer;
+let reconnectAttempts = 0;
 let starting = false;
+let pairingCodeRequested = false;
+let loggedOut = false;
 
 function saveDB() {
   const temporaryFile = `${DB_FILE}.tmp`;
@@ -90,30 +95,79 @@ function isAdminParticipant(participant) {
   return Boolean(participant?.admin || participant?.superadmin);
 }
 
-function findParticipant(metadata, jid) {
-  return metadata.participants.find(participant => participant.id === jid) ??
-    metadata.participants.find(participant => jidNumber(participant.id) === jidNumber(jid));
+function participantJids(participant) {
+  return [
+    participant?.id,
+    participant?.jid,
+    participant?.phoneNumber,
+    participant?.phoneNumberJid,
+    participant?.pn,
+    participant?.lid,
+    participant?.lidJid,
+    participant?.phoneNumber?.jid,
+    participant?.lid?.jid
+  ].filter(value => typeof value === "string" && value.length > 0);
+}
+
+function sameJid(left, right) {
+  if (typeof left !== "string" || typeof right !== "string" || !left || !right) return false;
+  if (left === right) return true;
+
+  if (typeof baileys.areJidsSameUser === "function") {
+    try {
+      if (baileys.areJidsSameUser(left, right)) return true;
+    } catch {
+      // Malformed or unsupported identifiers are not considered equal.
+    }
+  }
+
+  // Device-qualified JIDs can differ before the server suffix; never equate
+  // different namespaces here (for example, PN and LID) by their local part.
+  const [leftUser, leftServer] = left.split("@");
+  const [rightUser, rightServer] = right.split("@");
+  return Boolean(leftServer && leftServer === rightServer) &&
+    leftUser.split(":")[0] === rightUser.split(":")[0];
+}
+
+function findParticipant(metadata, jid, alternateJids = []) {
+  if (!Array.isArray(metadata?.participants)) return undefined;
+  const requestedJids = [jid, ...alternateJids]
+    .filter(value => typeof value === "string" && value.length > 0);
+
+  return metadata.participants.find(participant => {
+    const knownJids = participantJids(participant);
+    return requestedJids.some(requested =>
+      knownJids.some(known => sameJid(known, requested))
+    );
+  });
 }
 
 function scheduleReconnect() {
-  if (reconnectTimer) return;
+  if (reconnectTimer || loggedOut) return;
+  const delay = Math.min(1000 * (2 ** reconnectAttempts), 60_000);
+  reconnectAttempts += 1;
+  console.log(`Riconnessione WhatsApp tra ${Math.round(delay / 1000)} secondi.`);
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined;
     start().catch(error => {
       console.error("Riconnessione fallita:", error.message);
       scheduleReconnect();
     });
-  }, 3000);
+  }, delay);
 }
 
 async function start() {
-  if (starting) return;
+  if (starting || loggedOut) return;
   starting = true;
 
   try {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
-    const { version } = await fetchLatestBaileysVersion();
+    if (!state.creds.registered && pairingCodeRequested) {
+      console.error("Sessione non registrata: non verrà generato un nuovo codice automaticamente.");
+      return;
+    }
 
+    const { version } = await fetchLatestBaileysVersion();
     const sock = makeWASocket({
       version,
       auth: state,
@@ -125,6 +179,7 @@ async function start() {
 
     sock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
       if (connection === "open") {
+        reconnectAttempts = 0;
         if (reconnectTimer) clearTimeout(reconnectTimer);
         reconnectTimer = undefined;
         console.log("DRAIN BOT collegato.");
@@ -133,27 +188,33 @@ async function start() {
       if (connection === "close") {
         const code = lastDisconnect?.error?.output?.statusCode;
         if (code === DisconnectReason.loggedOut) {
-          console.error("Sessione disconnessa da WhatsApp. Elimina la sessione solo se vuoi collegare di nuovo il dispositivo.");
+          loggedOut = true;
+          console.error("Sessione disconnessa da WhatsApp. La sessione salvata non è stata modificata; nessun nuovo pairing automatico.");
           return;
         }
-        console.log("Connessione chiusa. Riconnessione tra 3 secondi...");
+        if (code === DisconnectReason.connectionReplaced) {
+          loggedOut = true;
+          console.error("Connessione WhatsApp sostituita da un'altra sessione. Riconnessione automatica sospesa.");
+          return;
+        }
         scheduleReconnect();
       }
     });
 
     // Il codice viene generato solo in esecuzione e non viene salvato nel repository.
-    if (!state.creds.registered) {
+    if (!state.creds.registered && !pairingCodeRequested) {
       if (!config.ownerNumber) {
         throw new Error("Imposta OWNER_NUMBER con il numero internazionale (solo cifre) prima del primo avvio.");
       }
 
+      pairingCodeRequested = true;
       try {
         await new Promise(resolve => setTimeout(resolve, 3000));
         const pairingCode = await sock.requestPairingCode(config.ownerNumber);
         console.log("CODICE DI COLLEGAMENTO (non condividerlo):", pairingCode);
         console.log("Inserisci il codice in WhatsApp > Dispositivi collegati.");
       } catch (error) {
-        console.error("Errore codice di collegamento:", error.message);
+        console.error("Errore codice di collegamento. Non verrà richiesto di nuovo automaticamente:", error.message);
       }
     }
 
@@ -184,6 +245,7 @@ async function start() {
         if (!chat) continue;
 
         const sender = msg.key.participant ?? msg.key.remoteJid;
+        const senderAlternates = [msg.key.participantAlt, msg.key.participantPn, msg.key.participantLid];
         const text = getText(msg).trim();
 
         if (!text.startsWith(config.prefix)) {
@@ -194,8 +256,8 @@ async function start() {
           ) {
             try {
               const metadata = await sock.groupMetadata(chat);
-              const bot = findParticipant(metadata, sock.user.id);
-              const senderMetadata = findParticipant(metadata, sender);
+              const bot = findParticipant(metadata, sock.user.id, [sock.user.lid, sock.user.phoneNumber]);
+              const senderMetadata = findParticipant(metadata, sender, senderAlternates);
 
               if (isAdminParticipant(bot) && !isAdminParticipant(senderMetadata)) {
                 await sock.sendMessage(chat, { delete: msg.key });
@@ -209,8 +271,6 @@ async function start() {
         }
 
         const [rawCommand, ...args] = text.slice(config.prefix.length).split(/\s+/);
-        // Un messaggio composto dal solo prefisso non deve causare un errore
-        // non gestito nel listener asincrono.
         if (!rawCommand) continue;
 
         const command = rawCommand.toLowerCase();
@@ -220,12 +280,12 @@ async function start() {
         const isAdmin = async () => {
           if (!isGroup(chat)) return false;
           const metadata = await sock.groupMetadata(chat);
-          return isAdminParticipant(findParticipant(metadata, sender));
+          return isAdminParticipant(findParticipant(metadata, sender, senderAlternates));
         };
 
         const botIsAdmin = async () => {
           const metadata = await sock.groupMetadata(chat);
-          return isAdminParticipant(findParticipant(metadata, sock.user.id));
+          return isAdminParticipant(findParticipant(metadata, sock.user.id, [sock.user.lid, sock.user.phoneNumber]));
         };
 
         try {
@@ -251,9 +311,11 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
               );
               break;
 
-            case "ping":
-              await reply("Pong! DRAIN BOT è attivo.");
+            case "ping": {
+              const startedAt = performance.now();
+              await reply(`.PONG ${(performance.now() - startedAt).toFixed(3)}ms ⚡️`);
               break;
+            }
 
             case "alive":
               await reply(`${config.botName} è online.`);
@@ -319,12 +381,19 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
 
             case "kick": {
               if (!isGroup(chat)) return reply("Solo nei gruppi.");
-              if (!(await isAdmin()) && !isOwner(sender)) return reply("Solo amministratori.");
               const target = mentioned(msg)[0];
               if (!target) return reply("Uso: .kick @utente");
-              if (!(await botIsAdmin())) return reply("Devo essere amministratore del gruppo.");
 
+              // Fetch one fresh participant snapshot and use it for all permission checks.
               const metadata = await sock.groupMetadata(chat);
+              const requester = findParticipant(metadata, sender, senderAlternates);
+              if (!isAdminParticipant(requester) && !isOwner(sender)) {
+                return reply("Solo amministratori.");
+              }
+
+              const bot = findParticipant(metadata, sock.user.id, [sock.user.lid, sock.user.phoneNumber]);
+              if (!isAdminParticipant(bot)) return reply("Devo essere amministratore del gruppo.");
+
               const targetMetadata = findParticipant(metadata, target);
               if (!targetMetadata) return reply("Utente non trovato nel gruppo.");
               if (isAdminParticipant(targetMetadata)) return reply("Non posso rimuovere un amministratore.");
@@ -374,7 +443,34 @@ Il bot deve essere amministratore per eliminare messaggi o membri.`
   }
 }
 
-start().catch(error => {
-  console.error("Avvio fallito:", error);
-  process.exitCode = 1;
+const port = Number.parseInt(process.env.PORT || "3000", 10);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("PORT deve essere un numero di porta valido.");
+}
+
+const server = createServer((request, response) => {
+  if (request.method === "GET" && request.url === "/health") {
+    response.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+    response.end(JSON.stringify({ status: "ok" }));
+    return;
+  }
+  response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+  response.end("Not found");
 });
+
+server.listen(port, "0.0.0.0", () => {
+  console.log(`Health server in ascolto sulla porta ${port}.`);
+  start().catch(error => {
+    console.error("Avvio WhatsApp fallito:", error);
+    scheduleReconnect();
+  });
+});
+
+function shutdown() {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
