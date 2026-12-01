@@ -639,6 +639,33 @@ DRAIN BOT
         await reply("❌ Non riesco a recuperare le informazioni del gruppo.");
         break;
       }
+      case "rules": {
+  if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
+
+  await reply(
+    `📜 REGOLE DEL GRUPPO\n\n${settings.rules}`
+  );
+  break;
+}
+
+case "setrules": {
+  if (!isGroup(chat)) return reply("Solo nei gruppi.");
+  if (!(await isAdmin()) && !isOwner(sender)) {
+    return reply("Solo amministratori.");
+  }
+
+  const rules = args.join(" ").trim();
+
+  if (!rules) {
+    return reply("Uso: .setrules testo delle regole");
+  }
+
+  settings.rules = rules;
+  saveDB();
+
+  await reply("✅ Regole del gruppo aggiornate.");
+  break;
+}
 
       await reply(
         `╭━━〔 GROUP INFO 〕━━╮
