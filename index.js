@@ -59,7 +59,7 @@ let starting = false;
 let pairingCodeRequested = false;
 let loggedOut = false;
 let sock;
-let presenceInterval; // <--- NUOVO: Timer per il keep-alive
+let presenceInterval;
 
 function saveDB() {
   const temporaryFile = `${DB_FILE}.tmp`;
@@ -266,7 +266,7 @@ async function start() {
       browser: ["Mac OS", "Chrome", "14.4.1"],
       printQRInTerminal: false,
       generateHighQualityLinkPreview: false,
-      markOnlineOnConnect: false, // Manteniamo le notifiche attive sul tuo telefono
+      markOnlineOnConnect: true, // <--- MODIFICATO: Ora il bot si dichiara ONLINE
       syncFullHistory: false
     });
 
@@ -287,15 +287,15 @@ async function start() {
 
         console.log(`${BOT_NAME} connesso a WhatsApp.`);
 
-        // --- NUOVO: KEEP-ALIVE PER EVITARE IL "COULDN'T FINISH SYNCING" ---
+        // --- KEEP-ALIVE: Invia lo stato "available" per simulare attività ---
         if (presenceInterval) clearInterval(presenceInterval);
         presenceInterval = setInterval(async () => {
-          if (currentSock && currentSock.ws) { // Controlla che il socket sia pronto
+          if (currentSock && currentSock.ws) {
             try {
-              // Invia uno stato di "non disponibile" per non disturbare le notifiche
-              await currentSock.sendPresenceUpdate("unavailable");
+              // Invia "available" (online) per non far scadere la sessione
+              await currentSock.sendPresenceUpdate("available");
             } catch (e) {
-              // Ignoriamo errori silenziosi se il socket si sta chiudendo
+              // Ignoriamo errori silenziosi
             }
           }
         }, 45000); // Ogni 45 secondi
@@ -303,7 +303,6 @@ async function start() {
       }
 
       if (connection === "close") {
-        // Ferma il keep-alive quando la connessione si chiude
         if (presenceInterval) {
           clearInterval(presenceInterval);
           presenceInterval = undefined;
