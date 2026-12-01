@@ -644,6 +644,21 @@ DRAIN BOT
         await reply("❌ Non riesco a recuperare le informazioni del gruppo.");
         break;
       }
+      case "settings":
+case "config": {
+  if (!isGroup(chat)) return reply("Solo nei gruppi.");
+
+  await reply(
+    `⚙️ IMPOSTAZIONI GRUPPO
+
+Antilink: ${settings.antilink ? "ON" : "OFF"}
+Welcome: ${settings.welcome ? "ON" : "OFF"}
+Night mode: ${settings.night ? "ON" : "OFF"}
+Warn: ${config.warnLimit}
+Regole: ${settings.rules}`
+  );
+  break;
+}
       case "rules": {
   if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
 
