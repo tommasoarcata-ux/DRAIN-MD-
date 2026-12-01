@@ -230,7 +230,7 @@ function scheduleReconnect(minDelay = 0) {
 }
 
 async function getVersion() {
-  for (const fn of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+  for (const fn of [fetchLatestBaileysVersion, fetchLatestWaWebVersion]) {
     if (typeof fn !== "function") continue;
     try {
       const { version } = await fn();
@@ -266,10 +266,7 @@ async function connect() {
 
   const socketConfig = {
     auth: state,
-    logger: pino({ level: "silent" }),
-    browser:
-      baileys.Browsers?.ubuntu?.("Chrome") ??
-      ["Ubuntu", "Chrome", "22.04.4"],
+    logger: pino({ level: process.env.LOG_LEVEL || "silent" }),
     printQRInTerminal: false,
     generateHighQualityLinkPreview: false,
     markOnlineOnConnect: false,
@@ -476,6 +473,8 @@ async function handleParticipantsUpdate(update) {
 async function handleMessage(msg) {
   if (!msg.message || msg.key.fromMe) return;
 
+  const receivedAt = performance.now();
+
   const jid = msg.key.remoteJid;
   if (!jid || jid === "status@broadcast") return;
 
@@ -587,6 +586,12 @@ async function handleMessage(msg) {
   };
 
   const requireBotAdmin = async () => {
+    console.log("BOT ADMIN CHECK:", {
+      found: Boolean(botParticipant),
+      admin: botParticipant?.admin ?? false,
+      superadmin: botParticipant?.superadmin ?? false
+    });
+
     if (!botIsAdmin) {
       await reply("❌ Devo essere amministratore del gruppo.");
       return false;
@@ -646,10 +651,8 @@ DRAIN BOT — Powered by drainn`
     }
 
     case "ping": {
-      const startTime = performance.now();
-      await reply("Calcolo ping...");
-      const elapsed = (performance.now() - startTime).toFixed(2);
-      await sendText(jid, `PONG ${elapsed}ms ⚡️`);
+      const elapsed = (performance.now() - receivedAt).toFixed(3);
+      await reply(`.PONG ${elapsed}ms ⚡️`);
       break;
     }
 
@@ -1081,9 +1084,15 @@ Membri: ${fresh.participants.length}`
 
 /* --------------------------- SERVER HTTP -------------------------- */
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 10000;
 
 const server = createServer((req, res) => {
+  if (req.url === "/health") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", bot: BOT_NAME }));
+    return;
+  }
+
   if (req.url === "/") {
     res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("DRAIN BOT online ⚡");
