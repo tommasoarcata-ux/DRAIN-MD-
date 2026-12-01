@@ -1,4 +1,3 @@
-
 import * as baileys from "@whiskeysockets/baileys";
 import pino from "pino";
 import fs from "node:fs";
@@ -289,6 +288,11 @@ async function start() {
             return;
           }
 
+          if (!state.creds.registered) {
+            pairingCodeRequested = false;
+            console.log("Pairing non completato. Reset per nuovo codice.");
+          }
+
           scheduleReconnect();
         }
       }
@@ -309,10 +313,12 @@ async function start() {
         const pairingCode =
           await currentSock.requestPairingCode(config.ownerNumber);
 
-        console.log("Codice di collegamento generato. Non condividerlo.");
-        console.log("Inserisci il codice solo nell'app WhatsApp collegata.");
-        void pairingCode;
+        console.log("====================================================");
+        console.log("👉 CODICE DI COLLEGAMENTO (NON CONDIVIDERE):", pairingCode);
+        console.log("👉 Inseriscilo in WhatsApp > Dispositivi collegati.");
+        console.log("====================================================");
       } catch (error) {
+        pairingCodeRequested = false;
         console.error("Errore codice di collegamento:", error.message);
       }
     }
