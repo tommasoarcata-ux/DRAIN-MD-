@@ -542,7 +542,53 @@ async function handleMessage(msg) {
 
   switch (command) {
     case "menu":
-    case "help": {
+case "help":
+case "start":
+  await reply(
+`${config.botName} — BOT WHATSAPP
+
+╭━━━〔 GENERAL 〕
+┃ .start
+┃ .menu
+┃ .ping
+┃ .alive
+┃ .info
+┃ .id
+┃ .groupinfo
+┃ .rules
+┃ .link
+╰━━━━━━━━━━━━
+
+╭━━━〔 MODERAZIONE 〕
+┃ .warn @utente
+┃ .kick @utente
+┃ .ban @utente
+┃ .del
+┃ .tagall
+┃ .hidetag
+┃ .report
+╰━━━━━━━━━━━━
+
+╭━━━〔 GRUPPO 〕
+┃ .mute
+┃ .unmute
+┃ .night on/off
+┃ .antilink on/off
+┃ .welcome on/off
+╰━━━━━━━━━━━━
+
+╭━━━〔 CONFIGURAZIONE 〕
+┃ .settings
+┃ .setwelcome testo
+┃ .setrules testo
+┃ .filter add parola
+┃ .filter rm parola
+┃ .filter list
+╰━━━━━━━━━━━━
+
+DRAIN BOT 
+  );
+  break; {
       await reply(
         `╭━━〔 ${BOT_NAME} 〕━━╮
 ┃
