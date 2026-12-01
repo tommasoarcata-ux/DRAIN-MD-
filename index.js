@@ -284,12 +284,16 @@ async function connect() {
 
   let pairingStarted = false;
 
-  currentSock.ev.on("creds.update", async () => {
-    try {
-      await saveCreds();
-    } catch (error) {
-      console.error("Errore salvataggio credenziali:", error.message);
-    }
+  let saveCredsQueue = Promise.resolve();
+  currentSock.ev.on("creds.update", () => {
+    saveCredsQueue = saveCredsQueue
+      .then(() => saveCreds())
+      .catch(error => {
+        console.error(
+          "Errore salvataggio credenziali:",
+          error.message
+        );
+      });
   });
 
   currentSock.ev.on("messages.upsert", async ({ messages, type }) => {
