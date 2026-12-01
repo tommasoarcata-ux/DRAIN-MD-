@@ -14,7 +14,7 @@ const makeWASocket =
 const {
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion
+  fetchLatestWaWebVersion
 } = baileys;
 
 if (typeof makeWASocket !== "function") {
