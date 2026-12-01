@@ -1,3 +1,4 @@
+
 import * as baileys from "@whiskeysockets/baileys";
 import pino from "pino";
 import fs from "node:fs";
@@ -25,8 +26,6 @@ fs.mkdirSync(config.dataDir, { recursive: true });
 
 const AUTH_DIR = path.join(config.dataDir, "session");
 const DB_FILE = path.join(config.dataDir, "database.json");
-
-/* ----------------------------- DATABASE --------------------------- */
 
 function loadDB() {
   if (!fs.existsSync(DB_FILE)) return { groups: {} };
@@ -80,36 +79,56 @@ function groupSettings(jid) {
 /* ----------------------------- HELPERS ---------------------------- */
 
 function jidNumber(jid = "") {
-  return jid.split("@")[0].split(":")[0];
+  return String(jid).split("@")[0].split(":")[0];
+}
+
+function normalizeJid(jid) {
+  if (typeof jid !== "string" || !jid) return null;
+
+  if (!jid.includes("@")) {
+    jid = `${jid.split(":")[0]}@s.whatsapp.net`;
+  }
+
+  try {
+    return baileys.jidNormalizedUser
+      ? baileys.jidNormalizedUser(jid)
+      : jid;
+  } catch {
+    return jid;
+  }
+}
+
+function collectJids(value) {
+  const values = Array.isArray(value) ? value.flat(Infinity) : [value];
+
+  return [...new Set(
+    values
+      .filter(value => typeof value === "string" && value)
+      .map(normalizeJid)
+      .filter(Boolean)
+  )];
 }
 
 function sameJid(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
+  const jidA = normalizeJid(a);
+  const jidB = normalizeJid(b);
 
-  try {
-    if (
-      typeof baileys.areJidsSameUser === "function" &&
-      baileys.areJidsSameUser(a, b)
-    ) {
-      return true;
-    }
-  } catch {}
+  return Boolean(jidA && jidB && jidA === jidB);
+}
 
-  const [userA, serverA] = a.split("@");
-  const [userB, serverB] = b.split("@");
+function sameIdentitySet(a, b) {
+  const first = collectJids(a);
+  const second = collectJids(b);
 
-  return Boolean(
-    userA &&
-    userB &&
-    serverA === serverB &&
-    userA.split(":")[0] === userB.split(":")[0]
-  );
+  return first.some(jid => second.includes(jid));
 }
 
 function isOwner(jid) {
-  return Boolean(config.ownerNumber) &&
-    jidNumber(jid) === config.ownerNumber;
+  if (!config.ownerNumber) return false;
+
+  const ownerJid = `${config.ownerNumber}@s.whatsapp.net`;
+
+  return sameIdentitySet(jid, ownerJid);
 }
 
 function getText(msg) {
@@ -141,41 +160,50 @@ function isGroup(jid) {
 }
 
 function isAdminParticipant(participant) {
-  return Boolean(participant?.admin || participant?.superadmin);
+  return Boolean(
+    participant?.admin === "admin" ||
+    participant?.admin === "superadmin" ||
+    participant?.isAdmin ||
+    participant?.superadmin
+  );
 }
 
-function findParticipant(metadata, jid) {
-  if (!metadata?.participants || !jid) return undefined;
+function findParticipant(metadata, identities) {
+  if (!metadata?.participants) return undefined;
 
   return metadata.participants.find(participant => {
-    const identities = [
+    const participantIds = collectJids([
       participant.id,
       participant.jid,
       participant.lid,
       participant.phoneNumber
-    ].filter(Boolean);
+    ]);
 
-    return identities.some(identity => sameJid(identity, jid));
+    return sameIdentitySet(participantIds, identities);
   });
 }
 
-function findBotParticipant(metadata, sock) {
-  const identities = [
-    sock.user?.id,
-    sock.user?.lid,
-    sock.user?.phoneNumber,
-    sock.user?.jid
-  ].filter(Boolean);
+function findBotParticipant(metadata, currentSock) {
+  const botIds = collectJids([
+    currentSock.user?.id,
+    currentSock.user?.lid,
+    currentSock.user?.phoneNumber,
+    currentSock.user?.jid
+  ]);
 
-  for (const identity of identities) {
-    const participant = findParticipant(metadata, identity);
-    if (participant) return participant;
-  }
-
-  return undefined;
+  return findParticipant(metadata, botIds);
 }
 
-/* ---------------------------- RICONNESSIONE ----------------------- */
+function getMessageSender(msg, chat) {
+  if (!isGroup(chat)) {
+    return collectJids(msg.key.remoteJid);
+  }
+
+  return collectJids([
+    msg.key.participant,
+    msg.key.participantAlt
+  ]);
+}
 
 function scheduleReconnect() {
   if (reconnectTimer || loggedOut) return;
@@ -213,7 +241,7 @@ async function start() {
       await useMultiFileAuthState(AUTH_DIR);
 
     if (!state.creds.registered && pairingCodeRequested) {
-      console.error("Sessione non registrata. Nessun nuovo codice automatico.");
+      console.error("Sessione non registrata. Controllare il collegamento.");
       return;
     }
 
@@ -232,41 +260,44 @@ async function start() {
 
     currentSock.ev.on("creds.update", saveCreds);
 
-    currentSock.ev.on("connection.update", ({ connection, lastDisconnect }) => {
-      if (connection === "open") {
-        reconnectAttempts = 0;
+    currentSock.ev.on(
+      "connection.update",
+      ({ connection, lastDisconnect }) => {
+        if (connection === "open") {
+          reconnectAttempts = 0;
 
-        if (reconnectTimer) {
-          clearTimeout(reconnectTimer);
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+          }
+
+          reconnectTimer = undefined;
+          console.log("DRAIN BOT collegato.");
         }
 
-        reconnectTimer = undefined;
-        console.log("DRAIN BOT collegato.");
+        if (connection === "close") {
+          const code = lastDisconnect?.error?.output?.statusCode;
+
+          if (code === DisconnectReason.loggedOut) {
+            loggedOut = true;
+            console.error("Sessione disconnessa da WhatsApp.");
+            return;
+          }
+
+          if (code === DisconnectReason.connectionReplaced) {
+            loggedOut = true;
+            console.error("Connessione sostituita da un'altra sessione.");
+            return;
+          }
+
+          scheduleReconnect();
+        }
       }
-
-      if (connection === "close") {
-        const code = lastDisconnect?.error?.output?.statusCode;
-
-        if (code === DisconnectReason.loggedOut) {
-          loggedOut = true;
-          console.error("Sessione disconnessa da WhatsApp.");
-          return;
-        }
-
-        if (code === DisconnectReason.connectionReplaced) {
-          loggedOut = true;
-          console.error("Connessione sostituita da un'altra sessione.");
-          return;
-        }
-
-        scheduleReconnect();
-      }
-    });
+    );
 
     if (!state.creds.registered && !pairingCodeRequested) {
       if (!config.ownerNumber) {
         throw new Error(
-          "Imposta OWNER_NUMBER con il numero internazionale (solo cifre)."
+          "Imposta OWNER_NUMBER con il numero internazionale, solo cifre."
         );
       }
 
@@ -278,134 +309,144 @@ async function start() {
         const pairingCode =
           await currentSock.requestPairingCode(config.ownerNumber);
 
-        console.log(
-          "CODICE DI COLLEGAMENTO (NON CONDIVIDERE):",
-          pairingCode
-        );
+        console.log("Codice di collegamento generato. Non condividerlo.");
+        console.log("Inserisci il codice solo nell'app WhatsApp collegata.");
+        void pairingCode;
       } catch (error) {
-        console.error(
-          "Errore codice di collegamento:",
-          error.message
-        );
+        console.error("Errore codice di collegamento:", error.message);
       }
     }
 
-    currentSock.ev.on("group-participants.update", async event => {
-      try {
-        const settings = groupSettings(event.id);
+    currentSock.ev.on(
+      "group-participants.update",
+      async event => {
+        try {
+          const settings = groupSettings(event.id);
 
-        if (event.action === "add" && settings.welcome) {
-          for (const user of event.participants) {
-            await currentSock.sendMessage(event.id, {
-              text: `Benvenuto/a @${jidNumber(user)}!`,
-              mentions: [user]
-            });
-          }
-        }
-
-        saveDB();
-      } catch (error) {
-        console.error("Errore aggiornamento gruppo:", error.message);
-      }
-    });
-
-    currentSock.ev.on("messages.upsert", async ({ messages, type }) => {
-      if (type !== "notify") return;
-
-      for (const msg of messages) {
-        if (!msg.message || msg.key.fromMe) continue;
-
-        const receivedAt = performance.now();
-        const chat = msg.key.remoteJid;
-
-        if (!chat) continue;
-
-        const sender =
-          msg.key.participant ?? msg.key.remoteJid;
-
-        const text = getText(msg).trim();
-
-        if (!text.startsWith(config.prefix)) {
-          if (
-            isGroup(chat) &&
-            groupSettings(chat).antilink &&
-            /(https?:\/\/|www\.|chat\.whatsapp\.com\/)/i.test(text)
-          ) {
-            try {
-              const metadata = await currentSock.groupMetadata(chat);
-
-              const bot = findBotParticipant(metadata, currentSock);
-              const senderMetadata = findParticipant(metadata, sender);
-
-              if (
-                isAdminParticipant(bot) &&
-                !isAdminParticipant(senderMetadata)
-              ) {
-                await currentSock.sendMessage(chat, {
-                  delete: msg.key
-                });
-
-                await currentSock.sendMessage(chat, {
-                  text: "Link non consentito: messaggio rimosso."
-                });
-              }
-            } catch (error) {
-              console.error("Anti-link:", error.message);
+          if (event.action === "add" && settings.welcome) {
+            for (const user of event.participants) {
+              await currentSock.sendMessage(event.id, {
+                text: `Benvenuto/a @${jidNumber(user)}!`,
+                mentions: [user]
+              });
             }
           }
 
-          continue;
+          saveDB();
+        } catch (error) {
+          console.error("Errore aggiornamento gruppo:", error.message);
         }
+      }
+    );
 
-        const [rawCommand, ...args] =
-          text.slice(config.prefix.length).split(/\s+/);
+    currentSock.ev.on(
+      "messages.upsert",
+      async ({ messages, type }) => {
+        if (type !== "notify") return;
 
-        if (!rawCommand) continue;
+        for (const msg of messages) {
+          if (!msg.message || msg.key.fromMe) continue;
 
-        const command = rawCommand.toLowerCase();
+          const receivedAt = performance.now();
+          const chat = msg.key.remoteJid;
 
-        const settings = isGroup(chat)
-          ? groupSettings(chat)
-          : null;
+          if (!chat) continue;
 
-        const reply = body =>
-          currentSock.sendMessage(
-            chat,
-            { text: body },
-            { quoted: msg }
-          );
+          const sender = getMessageSender(msg, chat);
+          const text = getText(msg).trim();
 
-        const isAdmin = async () => {
-          if (!isGroup(chat)) return false;
+          if (!text.startsWith(config.prefix)) {
+            if (
+              isGroup(chat) &&
+              groupSettings(chat).antilink &&
+              /(https?:\/\/|www\.|chat\.whatsapp\.com\/)/i.test(text)
+            ) {
+              try {
+                const metadata = await currentSock.groupMetadata(chat);
 
-          const metadata = await currentSock.groupMetadata(chat);
+                const bot = findBotParticipant(metadata, currentSock);
+                const senderMetadata = findParticipant(metadata, sender);
 
-          return isAdminParticipant(
-            findParticipant(metadata, sender)
-          );
-        };
+                if (
+                  isAdminParticipant(bot) &&
+                  !isAdminParticipant(senderMetadata)
+                ) {
+                  await currentSock.sendMessage(chat, {
+                    delete: msg.key
+                  });
 
-        const botIsAdmin = async () => {
-          if (!isGroup(chat)) return false;
+                  await currentSock.sendMessage(chat, {
+                    text: "Link non consentito: messaggio rimosso."
+                  });
+                }
+              } catch (error) {
+                console.error("Anti-link:", error.message);
+              }
+            }
 
-          const metadata = await currentSock.groupMetadata(chat);
+            continue;
+          }
 
-          const bot = findBotParticipant(metadata, currentSock);
+          const [rawCommand, ...args] =
+            text.slice(config.prefix.length).split(/\s+/);
 
-          console.log("BOT ADMIN CHECK:", {
-            found: Boolean(bot),
-            admin: bot?.admin ?? false,
-            superadmin: bot?.superadmin ?? false
-          });
+          if (!rawCommand) continue;
 
-          return isAdminParticipant(bot);
-        };
+          const command = rawCommand.toLowerCase();
 
-        try {
-          switch (command) {
-            case "menu":
-            case "help":
-              await reply(
+          const settings = isGroup(chat)
+            ? groupSettings(chat)
+            : null;
+
+          const reply = body =>
+            currentSock.sendMessage(
+              chat,
+              { text: body },
+              { quoted: msg }
+            );
+
+          let metadataPromise;
+
+          async function getMetadata() {
+            if (!isGroup(chat)) return null;
+
+            metadataPromise ??= currentSock.groupMetadata(chat);
+            return metadataPromise;
+          }
+
+          async function isAdmin() {
+            const metadata = await getMetadata();
+            if (!metadata) return false;
+
+            return isAdminParticipant(
+              findParticipant(metadata, sender)
+            );
+          }
+
+          async function botIsAdmin() {
+            const metadata = await getMetadata();
+            if (!metadata) return false;
+
+            const bot = findBotParticipant(metadata, currentSock);
+
+            console.log("BOT ADMIN CHECK:", {
+              found: Boolean(bot),
+              admin: bot?.admin ?? false,
+              superadmin: bot?.superadmin ?? false
+            });
+
+            return isAdminParticipant(bot);
+          }
+
+          async function canModerate() {
+            return isOwner(sender) || await isAdmin();
+          }
+
+          try {
+            switch (command) {
+              case "menu":
+              case "help":
+                await reply(
 `${config.botName} V1.0
 
 .menu / .help
@@ -421,235 +462,293 @@ async function start() {
 .confermakick
 
 Comandi di moderazione riservati agli amministratori.
-Il bot deve essere amministratore per eliminare messaggi o membri.`
-              );
-              break;
-
-            case "ping": {
-              const elapsed =
-                (performance.now() - receivedAt).toFixed(3);
-
-              await reply(`.PONG ${elapsed}ms ⚡️`);
-              break;
-            }
-
-            case "alive":
-              await reply(`${config.botName} è online.`);
-              break;
-
-            case "groupinfo": {
-              if (!isGroup(chat)) {
-                return reply("Usa questo comando in un gruppo.");
-              }
-
-              const metadata = await currentSock.groupMetadata(chat);
-
-              await reply(
-                `Nome: ${metadata.subject}\nMembri: ${metadata.participants.length}`
-              );
-
-              break;
-            }
-
-            case "tagall":
-            case "hidetag": {
-              if (!isGroup(chat)) {
-                return reply("Solo nei gruppi.");
-              }
-
-              if (!(await isAdmin()) && !isOwner(sender)) {
-                return reply("Solo amministratori.");
-              }
-
-              const metadata = await currentSock.groupMetadata(chat);
-
-              const mentions =
-                metadata.participants.map(p => p.id);
-
-              const body =
-                args.join(" ") || "Attenzione a tutti!";
-
-              await currentSock.sendMessage(chat, {
-                text: body,
-                mentions
-              });
-
-              break;
-            }
-
-            case "antilink": {
-              if (!isGroup(chat)) {
-                return reply("Solo nei gruppi.");
-              }
-
-              if (!(await isAdmin()) && !isOwner(sender)) {
-                return reply("Solo amministratori.");
-              }
-
-              const value = args[0]?.toLowerCase();
-
-              if (!["on", "off"].includes(value)) {
-                return reply(
-                  "Uso: .antilink on oppure .antilink off"
+Il bot deve essere amministratore per rimuovere messaggi o membri.`
                 );
+                break;
+
+              case "ping": {
+                const elapsed =
+                  (performance.now() - receivedAt).toFixed(3);
+
+                await reply(`.PONG ${elapsed}ms ⚡️`);
+                break;
               }
 
-              settings.antilink = value === "on";
-              saveDB();
+              case "alive":
+                await reply(`${config.botName} è online.`);
+                break;
 
-              await reply(`Anti-link ${value.toUpperCase()}.`);
-              break;
-            }
+              case "groupinfo": {
+                if (!isGroup(chat)) {
+                  await reply("Usa questo comando in un gruppo.");
+                  break;
+                }
 
-            case "welcome": {
-              if (!isGroup(chat)) {
-                return reply("Solo nei gruppi.");
-              }
+                const metadata = await getMetadata();
 
-              if (!(await isAdmin()) && !isOwner(sender)) {
-                return reply("Solo amministratori.");
-              }
-
-              const value = args[0]?.toLowerCase();
-
-              if (!["on", "off"].includes(value)) {
-                return reply(
-                  "Uso: .welcome on oppure .welcome off"
+                await reply(
+                  `Nome: ${metadata.subject}\nMembri: ${metadata.participants.length}`
                 );
+                break;
               }
 
-              settings.welcome = value === "on";
-              saveDB();
+              case "tagall":
+              case "hidetag": {
+                if (!isGroup(chat)) {
+                  await reply("Solo nei gruppi.");
+                  break;
+                }
 
-              await reply(`Welcome ${value.toUpperCase()}.`);
-              break;
-            }
+                if (!(await canModerate())) {
+                  await reply("Solo amministratori.");
+                  break;
+                }
 
-            case "warn": {
-              if (!isGroup(chat)) {
-                return reply("Solo nei gruppi.");
+                const metadata = await getMetadata();
+                const mentions = metadata.participants
+                  .map(participant => participant.id)
+                  .filter(Boolean);
+
+                const body =
+                  args.join(" ") || "Attenzione a tutti!";
+
+                await currentSock.sendMessage(chat, {
+                  text: body,
+                  mentions
+                });
+
+                break;
               }
 
-              if (!(await isAdmin()) && !isOwner(sender)) {
-                return reply("Solo amministratori.");
+              case "antilink": {
+                if (!isGroup(chat)) {
+                  await reply("Solo nei gruppi.");
+                  break;
+                }
+
+                if (!(await canModerate())) {
+                  await reply("Solo amministratori.");
+                  break;
+                }
+
+                const value = args[0]?.toLowerCase();
+
+                if (!["on", "off"].includes(value)) {
+                  await reply("Uso: .antilink on oppure .antilink off");
+                  break;
+                }
+
+                settings.antilink = value === "on";
+                saveDB();
+
+                await reply(`Anti-link ${value.toUpperCase()}.`);
+                break;
               }
 
-              const target = mentioned(msg)[0];
+              case "welcome": {
+                if (!isGroup(chat)) {
+                  await reply("Solo nei gruppi.");
+                  break;
+                }
 
-              if (!target) {
-                return reply("Menziona una persona: .warn @utente");
+                if (!(await canModerate())) {
+                  await reply("Solo amministratori.");
+                  break;
+                }
+
+                const value = args[0]?.toLowerCase();
+
+                if (!["on", "off"].includes(value)) {
+                  await reply("Uso: .welcome on oppure .welcome off");
+                  break;
+                }
+
+                settings.welcome = value === "on";
+                saveDB();
+
+                await reply(`Welcome ${value.toUpperCase()}.`);
+                break;
               }
 
-              settings.warns[target] =
-                (settings.warns[target] || 0) + 1;
+              case "warn": {
+                if (!isGroup(chat)) {
+                  await reply("Solo nei gruppi.");
+                  break;
+                }
 
-              saveDB();
+                if (!(await canModerate())) {
+                  await reply("Solo amministratori.");
+                  break;
+                }
 
-              await currentSock.sendMessage(chat, {
-                text:
-                  `Avvertimento ${settings.warns[target]}/${config.warnLimit} per @${jidNumber(target)}.`,
-                mentions: [target]
-              });
+                const target = mentioned(msg)[0];
 
-              break;
-            }
+                if (!target) {
+                  await reply("Menziona una persona: .warn @utente");
+                  break;
+                }
 
-            case "kick": {
-              if (!isGroup(chat)) {
-                return reply("Solo nei gruppi.");
+                settings.warns[target] =
+                  (settings.warns[target] || 0) + 1;
+
+                saveDB();
+
+                await currentSock.sendMessage(chat, {
+                  text:
+                    `Avvertimento ${settings.warns[target]}/${config.warnLimit} per @${jidNumber(target)}.`,
+                  mentions: [target]
+                });
+
+                break;
               }
 
-              if (!(await isAdmin()) && !isOwner(sender)) {
-                return reply("Solo amministratori.");
-              }
+              case "kick": {
+                if (!isGroup(chat)) {
+                  await reply("Solo nei gruppi.");
+                  break;
+                }
 
-              const target = mentioned(msg)[0];
+                if (!(await canModerate())) {
+                  await reply("Solo amministratori.");
+                  break;
+                }
 
-              if (!target) {
-                return reply("Uso: .kick @utente");
-              }
+                const target = mentioned(msg)[0];
 
-              if (!(await botIsAdmin())) {
-                return reply(
-                  "Non riesco a verificare i permessi amministratore del bot. Controlla i log BOT ADMIN CHECK."
-                );
-              }
+                if (!target) {
+                  await reply("Uso: .kick @utente");
+                  break;
+                }
 
-              const metadata = await currentSock.groupMetadata(chat);
-              const targetMetadata = findParticipant(metadata, target);
+                const metadata = await getMetadata();
 
-              if (!targetMetadata) {
-                return reply("Utente non trovato nel gruppo.");
-              }
+                const bot = findBotParticipant(metadata, currentSock);
 
-              if (isAdminParticipant(targetMetadata)) {
-                return reply("Non posso rimuovere un amministratore.");
-              }
+                if (!isAdminParticipant(bot)) {
+                  await reply(
+                    "Il bot non risulta amministratore. Controlla i suoi permessi nel gruppo."
+                  );
+                  break;
+                }
 
-              pendingKick.set(chat, {
-                target: targetMetadata.id,
-                requester: sender,
-                expires: Date.now() + 30000
-              });
+                const targetMetadata =
+                  findParticipant(metadata, target);
 
-              await reply(
-                "Confermi la rimozione dell'utente? Rispondi con .confermakick entro 30 secondi."
-              );
+                if (!targetMetadata) {
+                  await reply("Utente non trovato nel gruppo.");
+                  break;
+                }
 
-              break;
-            }
+                if (isAdminParticipant(targetMetadata)) {
+                  await reply("Non posso rimuovere un amministratore.");
+                  break;
+                }
 
-            case "confermakick": {
-              if (!isGroup(chat)) {
-                return reply("Solo nei gruppi.");
-              }
+                pendingKick.set(chat, {
+                  target: targetMetadata.id,
+                  requester: sender,
+                  expires: Date.now() + 30000
+                });
 
-              if (!(await isAdmin()) && !isOwner(sender)) {
-                return reply("Solo amministratori.");
-              }
-
-              const pending = pendingKick.get(chat);
-
-              if (!pending || pending.expires < Date.now()) {
-                pendingKick.delete(chat);
-                return reply("Nessuna rimozione in attesa.");
-              }
-
-              if (pending.requester !== sender) {
-                return reply("Solo chi ha richiesto il kick può confermarlo.");
-              }
-
-              if (!(await botIsAdmin())) {
-                return reply("Il bot non risulta amministratore.");
-              }
-
-              try {
-                await currentSock.groupParticipantsUpdate(
-                  chat,
-                  [pending.target],
-                  "remove"
+                await reply(
+                  "Confermi la rimozione dell'utente? Rispondi con .confermakick entro 30 secondi."
                 );
 
-                pendingKick.delete(chat);
-                await reply("Utente rimosso dal gruppo.");
-              } catch (error) {
-                console.error("KICK ERROR:", error);
-                await reply("Non sono riuscito a rimuovere l'utente.");
+                break;
               }
 
-              break;
-            }
+              case "confermakick": {
+                if (!isGroup(chat)) {
+                  await reply("Solo nei gruppi.");
+                  break;
+                }
 
-            default:
-              await reply("Comando non riconosciuto. Usa .menu");
+                if (!(await canModerate())) {
+                  await reply("Solo amministratori.");
+                  break;
+                }
+
+                const pending = pendingKick.get(chat);
+
+                if (!pending || pending.expires < Date.now()) {
+                  pendingKick.delete(chat);
+                  await reply("Nessuna rimozione in attesa.");
+                  break;
+                }
+
+                if (!sameIdentitySet(pending.requester, sender)) {
+                  await reply(
+                    "Solo chi ha richiesto il kick può confermarlo."
+                  );
+                  break;
+                }
+
+                const metadata = await getMetadata();
+                const bot = findBotParticipant(metadata, currentSock);
+
+                if (!isAdminParticipant(bot)) {
+                  await reply("Il bot non risulta amministratore.");
+                  break;
+                }
+
+                const targetMetadata =
+                  findParticipant(metadata, pending.target);
+
+                if (!targetMetadata) {
+                  pendingKick.delete(chat);
+                  await reply("L'utente non è più presente nel gruppo.");
+                  break;
+                }
+
+                if (isAdminParticipant(targetMetadata)) {
+                  pendingKick.delete(chat);
+                  await reply("Non posso rimuovere un amministratore.");
+                  break;
+                }
+
+                try {
+                  const result =
+                    await currentSock.groupParticipantsUpdate(
+                      chat,
+                      [targetMetadata.id],
+                      "remove"
+                    );
+
+                  const successful = Array.isArray(result) &&
+                    result.length > 0 &&
+                    result.every(item =>
+                      Number(item?.status) >= 200 &&
+                      Number(item?.status) < 300
+                    );
+
+                  if (!successful) {
+                    console.error("KICK RESULT:", result);
+                    await reply(
+                      "WhatsApp non ha confermato la rimozione. Controlla i permessi del bot."
+                    );
+                    break;
+                  }
+
+                  pendingKick.delete(chat);
+                  await reply("Utente rimosso dal gruppo.");
+                } catch (error) {
+                  console.error("KICK ERROR:", error);
+                  await reply("Non sono riuscito a rimuovere l'utente.");
+                }
+
+                break;
+              }
+
+              default:
+                await reply("Comando non riconosciuto. Usa .menu");
+            }
+          } catch (error) {
+            console.error("COMMAND ERROR:", error);
+            await reply("Si è verificato un errore durante il comando.");
           }
-        } catch (error) {
-          console.error("COMMAND ERROR:", error);
-          await reply("Si è verificato un errore durante il comando.");
         }
       }
-    });
-
+    );
   } catch (error) {
     console.error("Avvio WhatsApp fallito:", error);
     scheduleReconnect();
@@ -665,16 +764,19 @@ const server = createServer((req, res) => {
     res.writeHead(200, {
       "Content-Type": "application/json"
     });
+
     res.end(JSON.stringify({
       status: "ok",
       bot: config.botName
     }));
+
     return;
   }
 
   res.writeHead(200, {
     "Content-Type": "text/plain"
   });
+
   res.end("DRAIN BOT online");
 });
 
@@ -684,9 +786,11 @@ server.listen(process.env.PORT || 10000, "0.0.0.0", () => {
 
 process.on("SIGTERM", () => {
   console.log("Arresto richiesto.");
+
   try {
     sock?.end?.(new Error("SIGTERM"));
   } catch {}
+
   server.close(() => process.exit(0));
 });
 
