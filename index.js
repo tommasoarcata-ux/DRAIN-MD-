@@ -775,11 +775,8 @@ case "night": {
   break;
 }
 case "filter": {
-  if (!isGroup(chat)) return reply("Solo nei gruppi.");
-
-  if (!(await isAdmin()) && !isOwner(sender)) {
-    return reply("Solo gli amministratori.");
-  }
+  if (!(await requireGroup())) return;
+  if (!(await requireAdmin())) return;
 
   const action = args[0]?.toLowerCase();
   const word = args.slice(1).join(" ").trim();
