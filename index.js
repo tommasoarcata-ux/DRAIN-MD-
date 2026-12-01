@@ -237,7 +237,15 @@ async function start() {
 
     try {
       const latest = await fetchLatestWaWebVersion();
-      version = latest.version;
+
+console.log("Versione WhatsApp Web:", latest.version.join("."));
+console.log("Versione aggiornata:", latest.isLatest);
+
+if (!latest.isLatest) {
+  console.error("Errore recupero versione:", latest.error);
+}
+
+version = latest.version;
     } catch (error) {
       console.warn("Versione WhatsApp non recuperata:", error.message);
     }
