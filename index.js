@@ -564,10 +564,10 @@ if (
   };
 
   switch (command) {
-    case "menu":
-case "help":
-case "start":
-  await reply(
+        case "menu":
+    case "help":
+    case "start": {
+      await reply(
 `${config.botName} — BOT WHATSAPP
 
 ╭━━━〔 GENERAL 〕
@@ -609,26 +609,7 @@ case "start":
 ┃ .filter list
 ╰━━━━━━━━━━━━
 
-DRAIN BOT 
-  );
-  break; {
-      await reply(
-        `╭━━〔 ${BOT_NAME} 〕━━╮
-┃
-┃ .menu
-┃ .help
-┃ .ping
-┃ .alive
-┃ .groupinfo
-┃ .tagall
-┃ .hidetag
-┃ .antilink on/off
-┃ .welcome on/off
-┃ .warn @utente
-┃ .kick @utente
-┃ .confermakick
-┃
-╰━━━━━━━━━━━━━━━━╯`
+DRAIN BOT — Powered by drainn`
       );
       break;
     }
