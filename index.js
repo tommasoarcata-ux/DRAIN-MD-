@@ -413,9 +413,14 @@ async function handleParticipantsUpdate(update) {
   if (!settings.welcome) return;
 
   for (const participant of participants) {
+    const welcomeText = settings.welcomeText.replace(
+      /@user/g,
+      `@${jidNumber(participant)}`
+    );
+
     await sendText(
       id,
-      `Benvenuto/a @${jidNumber(participant)} nel gruppo! 👋`,
+      welcomeText,
       { mentions: [participant] }
     );
   }
