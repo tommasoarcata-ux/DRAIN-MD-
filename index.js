@@ -236,7 +236,7 @@ async function start() {
     let version;
 
     try {
-      const latest = await fetchLatestBaileysVersion();
+      const latest = await fetchLatestWaWebVersion();
       version = latest.version;
     } catch (error) {
       console.warn("Versione WhatsApp non recuperata:", error.message);
