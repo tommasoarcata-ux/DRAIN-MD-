@@ -59,7 +59,7 @@ let starting = false;
 let pairingCodeRequested = false;
 let loggedOut = false;
 let sock;
-let presenceInterval;
+let startPromise = null; // Previene chiamate concorrenti a start()
 
 function saveDB() {
   const temporaryFile = `${DB_FILE}.tmp`;
@@ -231,186 +231,196 @@ function scheduleReconnect() {
 }
 
 async function start() {
-  if (starting || loggedOut) return;
+  if (loggedOut) return;
+  if (startPromise) return startPromise;
 
-  starting = true;
-
-  try {
-    fs.mkdirSync(AUTH_DIR, { recursive: true });
-
-    const { state, saveCreds } =
-      await useMultiFileAuthState(AUTH_DIR);
-
-    let version;
+  startPromise = (async () => {
+    starting = true;
 
     try {
-      const latest = await fetchLatestWaWebVersion();
-      version = latest.version;
+      fs.mkdirSync(AUTH_DIR, { recursive: true });
 
-      console.log(
-        "Versione WhatsApp Web:",
-        version.join(".")
-      );
-      console.log("Versione aggiornata:", latest.isLatest);
-    } catch (error) {
-      console.warn(
-        "Versione WhatsApp non recuperata:",
-        error.message
-      );
-    }
+      const { state, saveCreds } =
+        await useMultiFileAuthState(AUTH_DIR);
 
-    sock = makeWASocket({
-      ...(version ? { version } : {}),
-      auth: state,
-      logger: pino({ level: "silent" }),
-      browser: ["Mac OS", "Chrome", "14.4.1"],
-      printQRInTerminal: false,
-      generateHighQualityLinkPreview: false,
-      markOnlineOnConnect: true, // <--- MODIFICATO: Ora il bot si dichiara ONLINE
-      syncFullHistory: false
-    });
+      let version;
 
-    const currentSock = sock;
-
-    currentSock.ev.on("creds.update", saveCreds);
-
-    currentSock.ev.on("connection.update", update => {
-      const { connection, lastDisconnect } = update;
-
-      if (connection === "connecting") {
-        console.log("Connessione a WhatsApp in corso...");
-      }
-
-      if (connection === "open") {
-        reconnectAttempts = 0;
-        pairingCodeRequested = false;
-
-        console.log(`${BOT_NAME} connesso a WhatsApp.`);
-
-        // --- KEEP-ALIVE: Invia lo stato "available" per simulare attività ---
-        if (presenceInterval) clearInterval(presenceInterval);
-        presenceInterval = setInterval(async () => {
-          if (currentSock && currentSock.ws) {
-            try {
-              // Invia "available" (online) per non far scadere la sessione
-              await currentSock.sendPresenceUpdate("available");
-            } catch (e) {
-              // Ignoriamo errori silenziosi
-            }
-          }
-        }, 45000); // Ogni 45 secondi
-        // ------------------------------------------------------------------
-      }
-
-      if (connection === "close") {
-        if (presenceInterval) {
-          clearInterval(presenceInterval);
-          presenceInterval = undefined;
-        }
-
-        const statusCode =
-          lastDisconnect?.error?.output?.statusCode;
-
-        const errorMessage =
-          lastDisconnect?.error?.message || "Nessun dettaglio disponibile";
-
-        console.log("Connessione chiusa:", statusCode);
-        console.log("Dettaglio connessione:", errorMessage);
-
-        if (statusCode === DisconnectReason.loggedOut) {
-          loggedOut = true;
-
-          console.error(
-            "Sessione WhatsApp non più valida. Serve una nuova associazione."
-          );
-
-          return;
-        }
-
-        scheduleReconnect();
-      }
-    });
-
-    if (
-      !state.creds.registered &&
-      config.ownerNumber &&
-      !pairingCodeRequested
-    ) {
       try {
-        console.log("Preparazione codice di collegamento...");
+        const latest = await fetchLatestWaWebVersion();
+        version = latest.version;
 
-        await new Promise(resolve =>
-          setTimeout(resolve, 3000)
-        );
-
-        if (sock !== currentSock) return;
-
-        const number = String(config.ownerNumber)
-          .replace(/\D/g, "");
-
-        if (!number) {
-          throw new Error("ownerNumber non valido in config.js");
-        }
-
-        const code =
-          await currentSock.requestPairingCode(number);
-
-        pairingCodeRequested = true;
-
-        console.log("Codice di collegamento WhatsApp:", code);
         console.log(
-          "Inseriscilo nell'app WhatsApp sul tuo dispositivo."
+          "Versione WhatsApp Web:",
+          version.join(".")
         );
-
+        console.log("Versione aggiornata:", latest.isLatest);
       } catch (error) {
-        pairingCodeRequested = false;
-
-        console.error(
-          "Richiesta codice di collegamento fallita:",
+        console.warn(
+          "Versione WhatsApp non recuperata:",
           error.message
         );
       }
-    }
 
-    currentSock.ev.on(
-      "messages.upsert",
-      async ({ messages, type }) => {
-        if (type !== "notify") return;
+      sock = makeWASocket({
+        ...(version ? { version } : {}),
+        auth: state,
+        logger: pino({ level: "silent" }),
+        browser: ["Mac OS", "Chrome", "14.4.1"],
+        printQRInTerminal: false,
+        generateHighQualityLinkPreview: false,
+        markOnlineOnConnect: false, // Ripristinato: Baileys gestisce il ping internamente
+        syncFullHistory: false
+      });
 
-        for (const msg of messages) {
+      const currentSock = sock;
+
+      // Log esplicito per verificare quando le credenziali vengono salvate
+      currentSock.ev.on("creds.update", async () => {
+        try {
+          await saveCreds();
+          console.log("Credenziali salvate correttamente su disco.");
+        } catch (error) {
+          console.error("Errore salvataggio credenziali:", error.message);
+        }
+      });
+
+      currentSock.ev.on("connection.update", update => {
+        const { connection, lastDisconnect } = update;
+
+        if (connection === "connecting") {
+          console.log("Connessione a WhatsApp in corso...");
+        }
+
+        if (connection === "open") {
+          reconnectAttempts = 0;
+          pairingCodeRequested = false;
+
+          console.log(`${BOT_NAME} connesso a WhatsApp.`);
+        }
+
+        if (connection === "close") {
+          const statusCode =
+            lastDisconnect?.error?.output?.statusCode;
+
+          const errorMessage =
+            lastDisconnect?.error?.message || "Nessun dettaglio disponibile";
+
+          console.log("Connessione chiusa:", statusCode);
+          console.log("Dettaglio connessione:", errorMessage);
+
+          // Chiudi esplicitamente il vecchio socket per evitare conflitti di scrittura
           try {
-            await handleMessage(msg);
+            currentSock.end?.(new Error("Reconnect"));
+          } catch {}
+
+          if (statusCode === DisconnectReason.loggedOut) {
+            loggedOut = true;
+            console.error(
+              "Sessione WhatsApp non più valida. Serve una nuova associazione."
+            );
+            return;
+          }
+
+          if (statusCode === DisconnectReason.restartRequired) {
+            // GESTIONE 515: Riconnessione immediata con piccolo margine
+            console.log("Restart required (515): riconnessione immediata...");
+            setTimeout(() => {
+              start().catch(error => {
+                console.error("Riconnessione 515 fallita:", error.message);
+                scheduleReconnect();
+              });
+            }, 500);
+            return;
+          }
+
+          scheduleReconnect();
+        }
+      });
+
+      if (
+        !state.creds.registered &&
+        config.ownerNumber &&
+        !pairingCodeRequested
+      ) {
+        try {
+          console.log("Preparazione codice di collegamento...");
+
+          await new Promise(resolve =>
+            setTimeout(resolve, 3000)
+          );
+
+          if (sock !== currentSock) return;
+
+          const number = String(config.ownerNumber)
+            .replace(/\D/g, "");
+
+          if (!number) {
+            throw new Error("ownerNumber non valido in config.js");
+          }
+
+          const code =
+            await currentSock.requestPairingCode(number);
+
+          pairingCodeRequested = true;
+
+          console.log("Codice di collegamento WhatsApp:", code);
+          console.log(
+            "Inseriscilo nell'app WhatsApp sul tuo dispositivo."
+          );
+
+        } catch (error) {
+          pairingCodeRequested = false;
+
+          console.error(
+            "Richiesta codice di collegamento fallita:",
+            error.message
+          );
+        }
+      }
+
+      currentSock.ev.on(
+        "messages.upsert",
+        async ({ messages, type }) => {
+          if (type !== "notify") return;
+
+          for (const msg of messages) {
+            try {
+              await handleMessage(msg);
+            } catch (error) {
+              console.error(
+                "Errore gestione messaggio:",
+                error
+              );
+            }
+          }
+        }
+      );
+
+      currentSock.ev.on(
+        "group-participants.update",
+        async update => {
+          try {
+            await handleParticipantsUpdate(update);
           } catch (error) {
             console.error(
-              "Errore gestione messaggio:",
+              "Errore aggiornamento gruppo:",
               error
             );
           }
         }
-      }
-    );
+      );
 
-    currentSock.ev.on(
-      "group-participants.update",
-      async update => {
-        try {
-          await handleParticipantsUpdate(update);
-        } catch (error) {
-          console.error(
-            "Errore aggiornamento gruppo:",
-            error
-          );
-        }
-      }
-    );
+    } catch (error) {
+      console.error("Errore avvio bot:", error);
+      scheduleReconnect();
 
-  } catch (error) {
-    console.error("Errore avvio bot:", error);
-    scheduleReconnect();
+    } finally {
+      starting = false;
+      startPromise = null;
+    }
+  })();
 
-  } finally {
-    starting = false;
-  }
+  return startPromise;
 }
 
 async function getGroupMetadata(jid) {
@@ -1070,10 +1080,6 @@ process.on("SIGTERM", () => {
 
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
-  }
-  
-  if (presenceInterval) {
-    clearInterval(presenceInterval);
   }
 
   try {
