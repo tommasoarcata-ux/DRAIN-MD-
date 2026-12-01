@@ -468,7 +468,25 @@ async function handleMessage(msg) {
     group && isAdminParticipant(botParticipant);
 
   const settings = group ? groupSettings(jid) : null;
+// NIGHT MODE
+if (
+  group &&
+  settings.night &&
+  !senderIsAdmin &&
+  !isOwner(sender)
+) {
+  if (botIsAdmin) {
+    try {
+      await sock.sendMessage(jid, {
+        delete: msg.key
+      });
+    } catch (error) {
+      console.error("Errore night mode:", error.message);
+    }
+  }
 
+  return;
+}
   // ANTILINK
   if (
     group &&
@@ -756,7 +774,43 @@ case "night": {
 
   break;
 }
-      case "rules": {
+case "filter": {
+  if (!isGroup(chat)) return reply("Solo nei gruppi.");
+
+  if (!(await isAdmin()) && !isOwner(sender)) {
+    return reply("Solo gli amministratori.");
+  }
+
+  const action = args[0]?.toLowerCase();
+  const word = args.slice(1).join(" ").trim();
+
+  if (action === "list") {
+    return reply(
+      settings.filters.length
+        ? `🚫 PAROLE FILTRATE\n\n${settings.filters.join("\n")}`
+        : "Nessuna parola filtrata."
+    );
+  }
+
+  if (!["add", "rm"].includes(action) || !word) {
+    return reply("Uso: .filter add parola | .filter rm parola | .filter list");
+  }
+
+  if (action === "add") {
+    if (!settings.filters.includes(word.toLowerCase())) {
+      settings.filters.push(word.toLowerCase());
+    }
+  } else {
+    settings.filters = settings.filters.filter(
+      item => item !== word.toLowerCase()
+    );
+  }
+
+  saveDB();
+  await reply(action === "add" ? "Parola filtrata aggiunta." : "Parola filtrata rimossa.");
+  break;
+}
+  case "rules": {
   if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
 
   await reply(
