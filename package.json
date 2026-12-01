@@ -11,7 +11,7 @@
     "check": "node --check index.js && node --check config.js"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "6.7.18",
+    "@whiskeysockets/baileys": "^6.7.24",
     "pino": "^9.6.0"
   }
 }
