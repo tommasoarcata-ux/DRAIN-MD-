@@ -59,7 +59,7 @@ let starting = false;
 let pairingCodeRequested = false;
 let loggedOut = false;
 let sock;
-let startPromise = null; // Previene chiamate concorrenti a start()
+let startPromise = null;
 
 function saveDB() {
   const temporaryFile = `${DB_FILE}.tmp`;
@@ -255,26 +255,27 @@ async function start() {
         );
         console.log("Versione aggiornata:", latest.isLatest);
       } catch (error) {
-        console.warn(
+        console.error(
           "Versione WhatsApp non recuperata:",
           error.message
         );
+        // Fermati piuttosto che usare una versione obsoleta che farebbe fallire il pairing
+        throw new Error("Impossibile recuperare la versione di WhatsApp Web.");
       }
 
       sock = makeWASocket({
-        ...(version ? { version } : {}),
+        version: version,
         auth: state,
         logger: pino({ level: "silent" }),
         browser: ["Mac OS", "Chrome", "14.4.1"],
         printQRInTerminal: false,
         generateHighQualityLinkPreview: false,
-        markOnlineOnConnect: false, // Ripristinato: Baileys gestisce il ping internamente
+        markOnlineOnConnect: false,
         syncFullHistory: false
       });
 
       const currentSock = sock;
 
-      // Log esplicito per verificare quando le credenziali vengono salvate
       currentSock.ev.on("creds.update", async () => {
         try {
           await saveCreds();
@@ -308,7 +309,6 @@ async function start() {
           console.log("Connessione chiusa:", statusCode);
           console.log("Dettaglio connessione:", errorMessage);
 
-          // Chiudi esplicitamente il vecchio socket per evitare conflitti di scrittura
           try {
             currentSock.end?.(new Error("Reconnect"));
           } catch {}
@@ -322,7 +322,6 @@ async function start() {
           }
 
           if (statusCode === DisconnectReason.restartRequired) {
-            // GESTIONE 515: Riconnessione immediata con piccolo margine
             console.log("Restart required (515): riconnessione immediata...");
             setTimeout(() => {
               start().catch(error => {
