@@ -634,47 +634,43 @@ DRAIN BOT — Powered by drainn`
       break;
     }
 
-    case "groupinfo": {
+        case "settings":
+    case "config": {
       if (!(await requireGroup())) break;
 
-      const freshMetadata = await getGroupMetadata(jid);
-
-      if (!freshMetadata) {
-        await reply("❌ Non riesco a recuperare le informazioni del gruppo.");
-        break;
-      }
-      case "settings":
-case "config": {
-  if (!isGroup(chat)) return reply("Solo nei gruppi.");
-
-  await reply(
-    `⚙️ IMPOSTAZIONI GRUPPO
+      await reply(
+        `⚙️ IMPOSTAZIONI GRUPPO
 
 Antilink: ${settings.antilink ? "ON" : "OFF"}
 Welcome: ${settings.welcome ? "ON" : "OFF"}
 Night mode: ${settings.night ? "ON" : "OFF"}
 Warn: ${config.warnLimit}
 Regole: ${settings.rules}`
-  );
-  break;
-}
-case "info":
-case "id":
-case "groupinfo": {
-  if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
+      );
+      break;
+    }
 
-  const metadata = await sock.groupMetadata(chat);
+    case "info":
+    case "id":
+    case "groupinfo": {
+      if (!(await requireGroup())) break;
 
-  await reply(
-    `ℹ️ INFO GRUPPO
+      const metadata = await getGroupMetadata(jid);
+
+      if (!metadata) {
+        await reply("❌ Non riesco a recuperare le informazioni del gruppo.");
+        break;
+      }
+
+      await reply(
+        `ℹ️ INFO GRUPPO
 
 Nome: ${metadata.subject}
 ID: ${metadata.id}
-Membri: ${metadata.participants.length}
-Creato: ${metadata.creation ? new Date(metadata.creation * 1000).toLocaleString("it-IT") : "Non disponibile"}`
-  );
-  break;
-}
+Membri: ${metadata.participants.length}`
+      );
+      break;
+    }
 case "report": {
   if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
 
