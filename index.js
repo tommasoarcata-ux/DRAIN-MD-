@@ -659,12 +659,124 @@ Regole: ${settings.rules}`
   );
   break;
 }
+case "info":
+case "id":
+case "groupinfo": {
+  if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
+
+  const metadata = await sock.groupMetadata(chat);
+
+  await reply(
+    `ℹ️ INFO GRUPPO
+
+Nome: ${metadata.subject}
+ID: ${metadata.id}
+Membri: ${metadata.participants.length}
+Creato: ${metadata.creation ? new Date(metadata.creation * 1000).toLocaleString("it-IT") : "Non disponibile"}`
+  );
+  break;
+}
+case "report": {
+  if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
+
+  const reportText = args.join(" ").trim();
+
+  if (!reportText) {
+    return reply("Uso: .report descrizione del problema");
+  }
+
+  const admins = (await sock.groupMetadata(chat)).participants
+    .filter(p => p.admin)
+    .map(p => p.id);
+
+  if (!admins.length) {
+    return reply("Non trovo amministratori a cui inviare la segnalazione.");
+  }
+
+  await sock.sendMessage(chat, {
+    text: `🚨 SEGNALAZIONE\nDa: @${jidNumber(sender)}\n\n${reportText}`,
+    mentions: [sender]
+  });
+
+  await reply("✅ Segnalazione pubblicata nel gruppo.");
+  break;
+}
+case "mute":
+case "unmute": {
+  if (!isGroup(chat)) return reply("Solo nei gruppi.");
+
+  if (!(await isAdmin()) && !isOwner(sender)) {
+    return reply("Solo gli amministratori.");
+  }
+
+  if (!(await isBotAdmin())) {
+    return reply("Il bot deve essere amministratore.");
+  }
+
+  const announcement = command === "mute";
+
+  try {
+    await sock.groupSettingUpdate(
+      chat,
+      announcement ? "announcement" : "not_announcement"
+    );
+
+    await reply(
+      announcement
+        ? "🔒 Gruppo chiuso: solo gli amministratori possono scrivere."
+        : "🔓 Gruppo riaperto: parlate ebrei."
+    );
+  } catch {
+    await reply("Non sono riuscito a modificare le impostazioni del gruppo.");
+  }
+
+  break;
+}
+case "night": {
+  if (!isGroup(chat)) return reply("Solo nei gruppi.");
+
+  if (!(await isAdmin()) && !isOwner(sender)) {
+    return reply("Solo gli amministratori.");
+  }
+
+  const option = args[0]?.toLowerCase();
+
+  if (option !== "on" && option !== "off") {
+    return reply("Uso: .night on oppure .night off");
+  }
+
+  settings.night = option === "on";
+  saveDB();
+
+  await reply(
+    settings.night
+      ? " Modalità notturna attivata."
+      : " Modalità notturna disattivata."
+  );
+
+  break;
+}
       case "rules": {
   if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
 
   await reply(
     `📜 REGOLE DEL GRUPPO\n\n${settings.rules}`
   );
+  break;
+}
+case "link": {
+  if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
+  if (!(await isAdmin()) && !isOwner(sender)) {
+    return reply("Solo gli amministratori possono richiedere il link.");
+  }
+
+  try {
+    const inviteCode = await sock.groupInviteCode(chat);
+    await reply(`🔗 Link del gruppo:\nhttps://chat.whatsapp.com/${inviteCode}`);
+  } catch {
+    await reply("Non riesco a recuperare il link. Controlla che il bot sia amministratore.");
+  }
+
   break;
 }
 
