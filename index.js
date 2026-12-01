@@ -59,6 +59,7 @@ let starting = false;
 let pairingCodeRequested = false;
 let loggedOut = false;
 let sock;
+let presenceInterval; // <--- NUOVO: Timer per il keep-alive
 
 function saveDB() {
   const temporaryFile = `${DB_FILE}.tmp`;
@@ -265,7 +266,7 @@ async function start() {
       browser: ["Mac OS", "Chrome", "14.4.1"],
       printQRInTerminal: false,
       generateHighQualityLinkPreview: false,
-      markOnlineOnConnect: false,
+      markOnlineOnConnect: false, // Manteniamo le notifiche attive sul tuo telefono
       syncFullHistory: false
     });
 
@@ -285,9 +286,29 @@ async function start() {
         pairingCodeRequested = false;
 
         console.log(`${BOT_NAME} connesso a WhatsApp.`);
+
+        // --- NUOVO: KEEP-ALIVE PER EVITARE IL "COULDN'T FINISH SYNCING" ---
+        if (presenceInterval) clearInterval(presenceInterval);
+        presenceInterval = setInterval(async () => {
+          if (currentSock && currentSock.ws) { // Controlla che il socket sia pronto
+            try {
+              // Invia uno stato di "non disponibile" per non disturbare le notifiche
+              await currentSock.sendPresenceUpdate("unavailable");
+            } catch (e) {
+              // Ignoriamo errori silenziosi se il socket si sta chiudendo
+            }
+          }
+        }, 45000); // Ogni 45 secondi
+        // ------------------------------------------------------------------
       }
 
       if (connection === "close") {
+        // Ferma il keep-alive quando la connessione si chiude
+        if (presenceInterval) {
+          clearInterval(presenceInterval);
+          presenceInterval = undefined;
+        }
+
         const statusCode =
           lastDisconnect?.error?.output?.statusCode;
 
@@ -1050,6 +1071,10 @@ process.on("SIGTERM", () => {
 
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
+  }
+  
+  if (presenceInterval) {
+    clearInterval(presenceInterval);
   }
 
   try {
