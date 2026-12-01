@@ -60,6 +60,7 @@ let pairingCodeRequested = false;
 let loggedOut = false;
 let sock;
 let startPromise = null;
+let pendingStart = false; // Previene l'avvio di socket paralleli
 
 function saveDB() {
   const temporaryFile = `${DB_FILE}.tmp`;
@@ -232,7 +233,12 @@ function scheduleReconnect() {
 
 async function start() {
   if (loggedOut) return;
-  if (startPromise) return startPromise;
+
+  // Se start() è già in esecuzione, mettiamo in coda un nuovo avvio
+  if (startPromise) {
+    pendingStart = true;
+    return startPromise;
+  }
 
   startPromise = (async () => {
     starting = true;
@@ -341,12 +347,13 @@ async function start() {
 
           if (statusCode === DisconnectReason.restartRequired) {
             console.log("Restart required (515): riconnessione immediata...");
-            setTimeout(() => {
-              start().catch(error => {
-                console.error("Riconnessione 515 fallita:", error.message);
-                scheduleReconnect();
-              });
-            }, 500);
+            // Chiamiamo start() direttamente. Se startPromise è attivo,
+            // questa chiamata verrà messa in coda (pendingStart = true)
+            // e gestita appena il finally del ciclo corrente si chiude.
+            start().catch(error => {
+              console.error("Riconnessione 515 fallita:", error.message);
+              scheduleReconnect();
+            });
             return;
           }
 
@@ -384,10 +391,11 @@ async function start() {
 
           pairingCodeRequested = true;
 
-          console.log("Codice di collegamento WhatsApp:", code);
-          console.log(
-            "Inseriscilo nell'app WhatsApp sul tuo dispositivo."
-          );
+          // Stampa il codice nei log di Render, essenziale per il piano gratuito
+          console.log("====================================================");
+          console.log("👉 CODICE DI COLLEGAMENTO WHATSAPP:", code);
+          console.log("👉 Inseriscilo nell'app WhatsApp sul tuo dispositivo.");
+          console.log("====================================================");
 
         } catch (error) {
           pairingCodeRequested = false;
@@ -438,6 +446,17 @@ async function start() {
     } finally {
       starting = false;
       startPromise = null;
+
+      // Se durante l'esecuzione è stato richiesto un altro avvio
+      // (es. per un errore 515), lo avviamo ORA che il precedente è terminato.
+      if (pendingStart) {
+        pendingStart = false;
+        console.log("Riconnessione in coda rilevata. Avvio il nuovo ciclo...");
+        start().catch(error => {
+          console.error("Errore riconnessione in coda:", error.message);
+          scheduleReconnect();
+        });
+      }
     }
   })();
 
