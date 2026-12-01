@@ -246,7 +246,7 @@ async function start() {
       ...(version ? { version } : {}),
       auth: state,
       logger: pino({ level: "silent" }),
-      browser: ["DRAIN-MD", "Chrome", "1.0.0"],
+      browser: ["Mac OS", "Chrome", "14.4.1"],
       printQRInTerminal: false,
       generateHighQualityLinkPreview: false,
       markOnlineOnConnect: false,
