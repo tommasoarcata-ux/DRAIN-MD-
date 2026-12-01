@@ -728,6 +728,27 @@ case "setrules": {
       await reply(`✅ Welcome ${value.toUpperCase()}.`);
       break;
     }
+    case "setwelcome": {
+  if (!isGroup(chat)) return reply("Solo nei gruppi.");
+
+  if (!(await isAdmin()) && !isOwner(sender)) {
+    return reply("Solo amministratori.");
+  }
+
+  const welcomeText = args.join(" ").trim();
+
+  if (!welcomeText) {
+    return reply("Uso: .setwelcome Benvenuto/a @user!");
+  }
+
+  settings.welcomeText = welcomeText;
+  settings.welcome = true;
+
+  saveDB();
+
+  await reply("Messaggio di benvenuto aggiornato e attivato.");
+  break;
+}
 
     case "warn": {
       if (!(await requireAdmin())) break;
