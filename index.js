@@ -237,17 +237,18 @@ async function start() {
 
     try {
       const latest = await fetchLatestWaWebVersion();
+      version = latest.version;
 
-console.log("Versione WhatsApp Web:", latest.version.join("."));
-console.log("Versione aggiornata:", latest.isLatest);
-
-if (!latest.isLatest) {
-  console.error("Errore recupero versione:", latest.error);
-}
-
-version = latest.version;
+      console.log(
+        "Versione WhatsApp Web:",
+        version.join(".")
+      );
+      console.log("Versione aggiornata:", latest.isLatest);
     } catch (error) {
-      console.warn("Versione WhatsApp non recuperata:", error.message);
+      console.warn(
+        "Versione WhatsApp non recuperata:",
+        error.message
+      );
     }
 
     sock = makeWASocket({
@@ -261,9 +262,11 @@ version = latest.version;
       syncFullHistory: false
     });
 
-    sock.ev.on("creds.update", saveCreds);
+    const currentSock = sock;
 
-    sock.ev.on("connection.update", async update => {
+    currentSock.ev.on("creds.update", saveCreds);
+
+    currentSock.ev.on("connection.update", update => {
       const { connection, lastDisconnect } = update;
 
       if (connection === "connecting") {
@@ -281,13 +284,19 @@ version = latest.version;
         const statusCode =
           lastDisconnect?.error?.output?.statusCode;
 
+        const errorMessage =
+          lastDisconnect?.error?.message || "Nessun dettaglio disponibile";
+
         console.log("Connessione chiusa:", statusCode);
+        console.log("Dettaglio connessione:", errorMessage);
 
         if (statusCode === DisconnectReason.loggedOut) {
           loggedOut = true;
+
           console.error(
-            "Sessione WhatsApp disconnessa. È necessario collegare nuovamente il dispositivo."
+            "Sessione WhatsApp non più valida. Serve una nuova associazione."
           );
+
           return;
         }
 
@@ -300,20 +309,35 @@ version = latest.version;
       config.ownerNumber &&
       !pairingCodeRequested
     ) {
-      pairingCodeRequested = true;
-
       try {
-        const number = String(config.ownerNumber).replace(/\D/g, "");
+        console.log("Preparazione codice di collegamento...");
+
+        await new Promise(resolve =>
+          setTimeout(resolve, 3000)
+        );
+
+        if (sock !== currentSock) return;
+
+        const number = String(config.ownerNumber)
+          .replace(/\D/g, "");
 
         if (!number) {
           throw new Error("ownerNumber non valido in config.js");
         }
 
-        const code = await sock.requestPairingCode(number);
+        const code =
+          await currentSock.requestPairingCode(number);
+
+        pairingCodeRequested = true;
 
         console.log("Codice di collegamento WhatsApp:", code);
-        console.log("Inseriscilo nell'app WhatsApp sul tuo dispositivo.");
+        console.log(
+          "Inseriscilo nell'app WhatsApp sul tuo dispositivo."
+        );
+
       } catch (error) {
+        pairingCodeRequested = false;
+
         console.error(
           "Richiesta codice di collegamento fallita:",
           error.message
@@ -321,28 +345,42 @@ version = latest.version;
       }
     }
 
-    sock.ev.on("messages.upsert", async ({ messages, type }) => {
-      if (type !== "notify") return;
+    currentSock.ev.on(
+      "messages.upsert",
+      async ({ messages, type }) => {
+        if (type !== "notify") return;
 
-      for (const msg of messages) {
-        try {
-          await handleMessage(msg);
-        } catch (error) {
-          console.error("Errore gestione messaggio:", error);
+        for (const msg of messages) {
+          try {
+            await handleMessage(msg);
+          } catch (error) {
+            console.error(
+              "Errore gestione messaggio:",
+              error
+            );
+          }
         }
       }
-    });
+    );
 
-    sock.ev.on("group-participants.update", async update => {
-      try {
-        await handleParticipantsUpdate(update);
-      } catch (error) {
-        console.error("Errore aggiornamento gruppo:", error);
+    currentSock.ev.on(
+      "group-participants.update",
+      async update => {
+        try {
+          await handleParticipantsUpdate(update);
+        } catch (error) {
+          console.error(
+            "Errore aggiornamento gruppo:",
+            error
+          );
+        }
       }
-    });
+    );
+
   } catch (error) {
     console.error("Errore avvio bot:", error);
     scheduleReconnect();
+
   } finally {
     starting = false;
   }
