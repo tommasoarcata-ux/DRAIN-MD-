@@ -514,17 +514,17 @@ async function handleMessage(msg) {
     }
 
     case "ping": {
-      const startTime = performance.now();
+  const startTime = performance.now();
 
-      await sendText(jid, ".PONG 0.333ms ⚡️", {
-        quoted: msg
-      });
+  await sendText(jid, "Calcolo ping...", {
+    quoted: msg
+  });
 
-      const elapsed = (performance.now() - startTime).toFixed(3);
+  const elapsed = (performance.now() - startTime).toFixed(2);
 
-      console.log(`Ping effettivo: ${elapsed}ms`);
-      break;
-    }
+  await sendText(jid, `.PONG ${elapsed}ms ⚡️`);
+  break;
+}
 
     case "alive": {
       await reply(
