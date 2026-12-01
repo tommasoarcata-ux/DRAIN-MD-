@@ -73,15 +73,20 @@ function saveDB() {
 }
 
 function groupSettings(jid) {
-  db.groups[jid] ??= {
-    antilink: false,
-    welcome: false,
-    warns: {}
-  };
+  db.groups[jid] ??= {};
 
-  return db.groups[jid];
+  const settings = db.groups[jid];
+
+  settings.antilink ??= false;
+  settings.welcome ??= false;
+  settings.welcomeText ??= "Benvenuto/a @user nel gruppo!";
+  settings.warns ??= {};
+  settings.rules ??= "Regole non ancora impostate.";
+  settings.night ??= false;
+  settings.filters ??= [];
+
+  return settings;
 }
-
 function jidNumber(jid = "") {
   return String(jid).split("@")[0].split(":")[0];
 }
