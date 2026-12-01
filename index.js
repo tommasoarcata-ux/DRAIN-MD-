@@ -259,7 +259,6 @@ async function start() {
           "Versione WhatsApp non recuperata:",
           error.message
         );
-        // Fermati piuttosto che usare una versione obsoleta che farebbe fallire il pairing
         throw new Error("Impossibile recuperare la versione di WhatsApp Web.");
       }
 
@@ -313,6 +312,25 @@ async function start() {
             currentSock.end?.(new Error("Reconnect"));
           } catch {}
 
+          const isRegistered = Boolean(state.creds?.registered);
+
+          // Se non siamo ancora registrati, 401 o 408 significano
+          // solo che il tentativo di pairing è fallito. Resettiamo il flag
+          // per permettere al bot di generare un NUOVO codice.
+          if (
+            !isRegistered &&
+            (statusCode === 408 ||
+             statusCode === 401 ||
+             statusCode === DisconnectReason.timedOut)
+          ) {
+            console.log(
+              "Tentativo di pairing fallito. Genero un nuovo codice al prossimo avvio..."
+            );
+            pairingCodeRequested = false;
+            scheduleReconnect();
+            return;
+          }
+
           if (statusCode === DisconnectReason.loggedOut) {
             loggedOut = true;
             console.error(
@@ -330,6 +348,10 @@ async function start() {
               });
             }, 500);
             return;
+          }
+
+          if (!isRegistered) {
+            pairingCodeRequested = false;
           }
 
           scheduleReconnect();
