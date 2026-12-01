@@ -87,6 +87,7 @@ function groupSettings(jid) {
 
   return settings;
 }
+
 function jidNumber(jid = "") {
   return String(jid).split("@")[0].split(":")[0];
 }
@@ -227,6 +228,7 @@ function scheduleReconnect() {
     });
   }, delay);
 }
+
 async function start() {
   if (starting || loggedOut) return;
 
@@ -468,25 +470,27 @@ async function handleMessage(msg) {
     group && isAdminParticipant(botParticipant);
 
   const settings = group ? groupSettings(jid) : null;
-// NIGHT MODE
-if (
-  group &&
-  settings.night &&
-  !senderIsAdmin &&
-  !isOwner(sender)
-) {
-  if (botIsAdmin) {
-    try {
-      await sock.sendMessage(jid, {
-        delete: msg.key
-      });
-    } catch (error) {
-      console.error("Errore night mode:", error.message);
+
+  // NIGHT MODE
+  if (
+    group &&
+    settings.night &&
+    !senderIsAdmin &&
+    !isOwner(sender)
+  ) {
+    if (botIsAdmin) {
+      try {
+        await sock.sendMessage(jid, {
+          delete: msg.key
+        });
+      } catch (error) {
+        console.error("Errore night mode:", error.message);
+      }
     }
+
+    return;
   }
 
-  return;
-}
   // ANTILINK
   if (
     group &&
@@ -564,7 +568,7 @@ if (
   };
 
   switch (command) {
-        case "menu":
+    case "menu":
     case "help":
     case "start": {
       await reply(
@@ -615,17 +619,17 @@ DRAIN BOT — Powered by drainn`
     }
 
     case "ping": {
-  const startTime = performance.now();
+      const startTime = performance.now();
 
-  await sendText(jid, "Calcolo ping...", {
-    quoted: msg
-  });
+      await sendText(jid, "Calcolo ping...", {
+        quoted: msg
+      });
 
-  const elapsed = (performance.now() - startTime).toFixed(2);
+      const elapsed = (performance.now() - startTime).toFixed(2);
 
-  await sendText(jid, `.PONG ${elapsed}ms ⚡️`);
-  break;
-}
+      await sendText(jid, `.PONG ${elapsed}ms ⚡️`);
+      break;
+    }
 
     case "alive": {
       await reply(
@@ -634,7 +638,7 @@ DRAIN BOT — Powered by drainn`
       break;
     }
 
-        case "settings":
+    case "settings":
     case "config": {
       if (!(await requireGroup())) break;
 
@@ -655,9 +659,9 @@ Regole: ${settings.rules}`
     case "groupinfo": {
       if (!(await requireGroup())) break;
 
-      const metadata = await getGroupMetadata(jid);
+      const freshMetadata = await getGroupMetadata(jid);
 
-      if (!metadata) {
+      if (!freshMetadata) {
         await reply("❌ Non riesco a recuperare le informazioni del gruppo.");
         break;
       }
@@ -665,176 +669,156 @@ Regole: ${settings.rules}`
       await reply(
         `ℹ️ INFO GRUPPO
 
-Nome: ${metadata.subject}
-ID: ${metadata.id}
-Membri: ${metadata.participants.length}`
+Nome: ${freshMetadata.subject}
+ID: ${freshMetadata.id}
+Membri: ${freshMetadata.participants.length}`
       );
       break;
     }
-case "report": {
-  if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
 
-  const reportText = args.join(" ").trim();
+    case "report": {
+      if (!(await requireGroup())) break;
 
-  if (!reportText) {
-    return reply("Uso: .report descrizione del problema");
-  }
+      const reportText = args.join(" ").trim();
 
-  const admins = (await sock.groupMetadata(chat)).participants
-    .filter(p => p.admin)
-    .map(p => p.id);
+      if (!reportText) {
+        await reply("Uso: .report descrizione del problema");
+        break;
+      }
 
-  if (!admins.length) {
-    return reply("Non trovo amministratori a cui inviare la segnalazione.");
-  }
+      await sendText(
+        jid,
+        `🚨 SEGNALAZIONE\nDa: @${jidNumber(sender)}\n\n${reportText}`,
+        { mentions: [sender] }
+      );
 
-  await sock.sendMessage(chat, {
-    text: `🚨 SEGNALAZIONE\nDa: @${jidNumber(sender)}\n\n${reportText}`,
-    mentions: [sender]
-  });
-
-  await reply("✅ Segnalazione pubblicata nel gruppo.");
-  break;
-}
-case "mute":
-case "unmute": {
-  if (!isGroup(chat)) return reply("Solo nei gruppi.");
-
-  if (!(await isAdmin()) && !isOwner(sender)) {
-    return reply("Solo gli amministratori.");
-  }
-
-  if (!(await isBotAdmin())) {
-    return reply("Il bot deve essere amministratore.");
-  }
-
-  const announcement = command === "mute";
-
-  try {
-    await sock.groupSettingUpdate(
-      chat,
-      announcement ? "announcement" : "not_announcement"
-    );
-
-    await reply(
-      announcement
-        ? "🔒 Gruppo chiuso: solo gli amministratori possono scrivere."
-        : "🔓 Gruppo riaperto: parlate ebrei."
-    );
-  } catch {
-    await reply("Non sono riuscito a modificare le impostazioni del gruppo.");
-  }
-
-  break;
-}
-case "night": {
-  if (!isGroup(chat)) return reply("Solo nei gruppi.");
-
-  if (!(await isAdmin()) && !isOwner(sender)) {
-    return reply("Solo gli amministratori.");
-  }
-
-  const option = args[0]?.toLowerCase();
-
-  if (option !== "on" && option !== "off") {
-    return reply("Uso: .night on oppure .night off");
-  }
-
-  settings.night = option === "on";
-  saveDB();
-
-  await reply(
-    settings.night
-      ? " Modalità notturna attivata."
-      : " Modalità notturna disattivata."
-  );
-
-  break;
-}
-case "filter": {
-  if (!(await requireGroup())) return;
-  if (!(await requireAdmin())) return;
-
-  const action = args[0]?.toLowerCase();
-  const word = args.slice(1).join(" ").trim();
-
-  if (action === "list") {
-    return reply(
-      settings.filters.length
-        ? `🚫 PAROLE FILTRATE\n\n${settings.filters.join("\n")}`
-        : "Nessuna parola filtrata."
-    );
-  }
-
-  if (!["add", "rm"].includes(action) || !word) {
-    return reply("Uso: .filter add parola | .filter rm parola | .filter list");
-  }
-
-  if (action === "add") {
-    if (!settings.filters.includes(word.toLowerCase())) {
-      settings.filters.push(word.toLowerCase());
+      await reply("✅ Segnalazione pubblicata nel gruppo.");
+      break;
     }
-  } else {
-    settings.filters = settings.filters.filter(
-      item => item !== word.toLowerCase()
-    );
-  }
 
-  saveDB();
-  await reply(action === "add" ? "Parola filtrata aggiunta." : "Parola filtrata rimossa.");
-  break;
-}
-  case "rules": {
-  if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
+    case "mute":
+    case "unmute": {
+      if (!(await requireAdmin())) break;
+      if (!(await requireBotAdmin())) break;
 
-  await reply(
-    `📜 REGOLE DEL GRUPPO\n\n${settings.rules}`
-  );
-  break;
-}
-case "link": {
-  if (!isGroup(chat)) return reply("Usa questo comando in un gruppo.");
-  if (!(await isAdmin()) && !isOwner(sender)) {
-    return reply("Solo gli amministratori possono richiedere il link.");
-  }
+      const announcement = command === "mute";
 
-  try {
-    const inviteCode = await sock.groupInviteCode(chat);
-    await reply(`🔗 Link del gruppo:\nhttps://chat.whatsapp.com/${inviteCode}`);
-  } catch {
-    await reply("Non riesco a recuperare il link. Controlla che il bot sia amministratore.");
-  }
+      try {
+        await sock.groupSettingUpdate(
+          jid,
+          announcement ? "announcement" : "not_announcement"
+        );
 
-  break;
-}
+        await reply(
+          announcement
+            ? "🔒 Gruppo chiuso: solo gli amministratori possono scrivere."
+            : "🔓 Gruppo riaperto: tutti possono scrivere."
+        );
+      } catch (error) {
+        console.error("Errore mute/unmute:", error.message);
+        await reply("❌ Non sono riuscito a modificare le impostazioni del gruppo.");
+      }
 
-case "setrules": {
-  if (!isGroup(chat)) return reply("Solo nei gruppi.");
-  if (!(await isAdmin()) && !isOwner(sender)) {
-    return reply("Solo amministratori.");
-  }
+      break;
+    }
 
-  const rules = args.join(" ").trim();
+    case "night": {
+      if (!(await requireAdmin())) break;
 
-  if (!rules) {
-    return reply("Uso: .setrules testo delle regole");
-  }
+      const option = args[0]?.toLowerCase();
 
-  settings.rules = rules;
-  saveDB();
+      if (option !== "on" && option !== "off") {
+        await reply("Uso: .night on oppure .night off");
+        break;
+      }
 
-  await reply("✅ Regole del gruppo aggiornate.");
-  break;
-}
+      settings.night = option === "on";
+      saveDB();
 
       await reply(
-        `╭━━〔 GROUP INFO 〕━━╮
-┃ Nome: ${freshMetadata.subject}
-┃ Membri: ${freshMetadata.participants.length}
-┃ Creato: ${freshMetadata.creation || "N/D"}
-┃
-╰━━━━━━━━━━━━━━━━━━╯`
+        settings.night
+          ? "🌙 Modalità notturna attivata."
+          : "☀️ Modalità notturna disattivata."
       );
+      break;
+    }
+
+    case "filter": {
+      if (!(await requireGroup())) break;
+      if (!(await requireAdmin())) break;
+
+      const action = args[0]?.toLowerCase();
+      const word = args.slice(1).join(" ").trim();
+
+      if (action === "list") {
+        await reply(
+          settings.filters.length
+            ? `🚫 PAROLE FILTRATE\n\n${settings.filters.join("\n")}`
+            : "Nessuna parola filtrata."
+        );
+        break;
+      }
+
+      if (!["add", "rm"].includes(action) || !word) {
+        await reply("Uso: .filter add parola | .filter rm parola | .filter list");
+        break;
+      }
+
+      const normalized = word.toLowerCase();
+
+      if (action === "add") {
+        if (!settings.filters.includes(normalized)) {
+          settings.filters.push(normalized);
+        }
+        saveDB();
+        await reply("✅ Parola filtrata aggiunta.");
+      } else {
+        settings.filters = settings.filters.filter(item => item !== normalized);
+        saveDB();
+        await reply("✅ Parola filtrata rimossa.");
+      }
+
+      break;
+    }
+
+    case "rules": {
+      if (!(await requireGroup())) break;
+
+      await reply(
+        `📜 REGOLE DEL GRUPPO\n\n${settings.rules}`
+      );
+      break;
+    }
+
+    case "link": {
+      if (!(await requireGroup())) break;
+      if (!(await requireAdmin())) break;
+
+      try {
+        const inviteCode = await sock.groupInviteCode(jid);
+        await reply(`🔗 Link del gruppo:\nhttps://chat.whatsapp.com/${inviteCode}`);
+      } catch (error) {
+        console.error("Errore link:", error.message);
+        await reply("❌ Non riesco a recuperare il link. Controlla che il bot sia amministratore.");
+      }
+
+      break;
+    }
+
+    case "setrules": {
+      if (!(await requireAdmin())) break;
+
+      const rules = args.join(" ").trim();
+
+      if (!rules) {
+        await reply("Uso: .setrules testo delle regole");
+        break;
+      }
+
+      settings.rules = rules;
+      saveDB();
+
+      await reply("✅ Regole del gruppo aggiornate.");
       break;
     }
 
@@ -888,27 +872,24 @@ case "setrules": {
       await reply(`✅ Welcome ${value.toUpperCase()}.`);
       break;
     }
+
     case "setwelcome": {
-  if (!isGroup(chat)) return reply("Solo nei gruppi.");
+      if (!(await requireAdmin())) break;
 
-  if (!(await isAdmin()) && !isOwner(sender)) {
-    return reply("Solo amministratori.");
-  }
+      const welcomeText = args.join(" ").trim();
 
-  const welcomeText = args.join(" ").trim();
+      if (!welcomeText) {
+        await reply("Uso: .setwelcome Benvenuto/a @user!");
+        break;
+      }
 
-  if (!welcomeText) {
-    return reply("Uso: .setwelcome Benvenuto/a @user!");
-  }
+      settings.welcomeText = welcomeText;
+      settings.welcome = true;
+      saveDB();
 
-  settings.welcomeText = welcomeText;
-  settings.welcome = true;
-
-  saveDB();
-
-  await reply("Messaggio di benvenuto aggiornato e attivato.");
-  break;
-}
+      await reply("✅ Messaggio di benvenuto aggiornato e attivato.");
+      break;
+    }
 
     case "warn": {
       if (!(await requireAdmin())) break;
@@ -1040,6 +1021,7 @@ case "setrules": {
       break;
   }
 }
+
 // SERVER HTTP PER RENDER
 const PORT = Number(process.env.PORT) || 3000;
 
