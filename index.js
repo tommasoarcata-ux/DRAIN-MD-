@@ -1030,8 +1030,8 @@ async function start() {
               }
 
               case "vv": {
-                if (!isOwner(sender)) {
-                  await reply("🚫 Solo l'owner può usare questo comando.");
+                if (!(await canModerate())) {
+                  await reply("🚫 Solo gli amministratori possono usarlo.");
                   break;
                 }
 
