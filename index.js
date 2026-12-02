@@ -178,8 +178,24 @@ function getQuoted(msg) {
 
   return {
     id: ctx.stanzaId,
-    participant: ctx.participant
+    participant: ctx.participant,
+    message: ctx.quotedMessage
   };
+}
+
+async function downloadBuffer(mediaMessage, kind) {
+  const stream = await baileys.downloadContentFromMessage(
+    mediaMessage,
+    kind
+  );
+
+  const chunks = [];
+
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+  }
+
+  return Buffer.concat(chunks);
 }
 
 function isGroup(jid) {
@@ -305,6 +321,7 @@ function buildMenu() {
 ┏━━ 🧰 *UTILITÀ* ━━━━┓
 ┃ ${p}ping
 ┃ ${p}alive
+┃ ${p}vv (rispondi a un 1 view)
 ┃ ${p}menu / ${p}help
 ┗━━━━━━━━━━━━━━━━━━━┛
 
@@ -1007,6 +1024,75 @@ async function start() {
                 } catch (error) {
                   console.error("INVITE CODE ERROR:", error);
                   await reply("❌ Non sono riuscito a ottenere il link.");
+                }
+
+                break;
+              }
+
+              case "vv": {
+                if (!isOwner(sender)) {
+                  await reply("🚫 Solo l'owner può usare questo comando.");
+                  break;
+                }
+
+                const quoted = getQuoted(msg);
+
+                const inner = quoted?.message
+                  ? baileys.normalizeMessageContent?.(quoted.message) ??
+                    quoted.message
+                  : null;
+
+                const media =
+                  inner?.imageMessage ??
+                  inner?.videoMessage ??
+                  inner?.audioMessage;
+
+                if (!media) {
+                  await reply(
+                    `ℹ️ Rispondi a una foto/video "1 visualizzazione" con ${config.prefix}vv`
+                  );
+                  break;
+                }
+
+                const kind = inner.imageMessage
+                  ? "image"
+                  : inner.videoMessage
+                    ? "video"
+                    : "audio";
+
+                try {
+                  const buffer = await downloadBuffer(media, kind);
+                  const ownerJid = `${config.ownerNumber}@s.whatsapp.net`;
+                  const caption = media.caption || "";
+
+                  if (kind === "image") {
+                    await currentSock.sendMessage(ownerJid, {
+                      image: buffer,
+                      caption
+                    });
+                  } else if (kind === "video") {
+                    await currentSock.sendMessage(ownerJid, {
+                      video: buffer,
+                      caption,
+                      mimetype: media.mimetype
+                    });
+                  } else {
+                    await currentSock.sendMessage(ownerJid, {
+                      audio: buffer,
+                      mimetype: media.mimetype || "audio/ogg; codecs=opus",
+                      ptt: Boolean(media.ptt)
+                    });
+                  }
+
+                  // conferma discreta: solo una reazione, nessun messaggio
+                  await currentSock.sendMessage(chat, {
+                    react: { text: "✅", key: msg.key }
+                  });
+                } catch (error) {
+                  console.error("VV ERROR:", error);
+                  await reply(
+                    "❌ Non sono riuscito a recuperare il contenuto (potrebbe essere già scaduto o non più scaricabile)."
+                  );
                 }
 
                 break;
