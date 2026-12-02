@@ -676,16 +676,7 @@ async function start() {
             return;
           }
 
-          if (!state.creds.registered) {
-            pairingCodeRequested = false;
-            console.log("Pairing non completato. Reset per nuovo codice.");
-          }
-
-          scheduleReconnect();
-        }
-      }
-    );
-
+              // --- PAIRING ---
     console.log("PAIRING STATE:", {
       registered: state.creds.registered,
       pairingCodeRequested,
@@ -718,36 +709,6 @@ async function start() {
     } else {
       console.log("Sessione già registrata: nessun pairing necessario.");
     }
-
-    currentSock.ev.on(
-      "group-participants.update",
-      async event => {
-        try {
-          const settings = groupSettings(event.id);
-
-          if (event.action === "add" && settings.welcome) {
-            const metadata = await currentSock
-              .groupMetadata(event.id)
-              .catch(() => null);
-
-            for (const user of event.participants) {
-              const jid = typeof user === "string"
-                ? user
-                : user?.id ?? user?.jid;
-
-              if (!jid) continue;
-
-              await sendWelcome(currentSock, event.id, jid, metadata);
-            }
-          }
-
-          saveDB();
-        } catch (error) {
-          console.error("Errore aggiornamento gruppo:", error.message);
-        }
-      }
-    );
-
     currentSock.ev.on(
       "messages.upsert",
       async ({ messages, type }) => {
