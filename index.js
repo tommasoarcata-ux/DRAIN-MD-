@@ -730,8 +730,6 @@ async function start() {
       }
     );
 
-       const { version } = await fetchLatestBaileysVersion();
-
     sock = makeWASocket({
       version,
       auth: state,
