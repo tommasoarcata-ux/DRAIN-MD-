@@ -421,7 +421,7 @@ async function createWelcomeCard({
   handle,
   groupName,
   avatar = null,
-  word = "benvenuta"
+  word = "benvenuto/a"
 }) {
   const sharp = await loadSharp();
   const fonts = ensureFonts();
