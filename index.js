@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "node:http";
 import { performance } from "node:perf_hooks";
+import sharp from "sharp";
 import { config } from "./config.js";
 
 const makeWASocket =
@@ -14,7 +15,9 @@ const makeWASocket =
 const {
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion
+  fetchLatestBaileysVersion,
+  normalizeMessageContent,
+  jidNormalizedUser
 } = baileys;
 
 if (typeof makeWASocket !== "function") {
@@ -73,7 +76,6 @@ function groupSettings(jid) {
     warns: {}
   };
 
-  // migrazione per DB esistenti
   db.groups[jid].mode ??= "public";
   db.groups[jid].warns ??= {};
 
@@ -94,9 +96,7 @@ function normalizeJid(jid) {
   }
 
   try {
-    return baileys.jidNormalizedUser
-      ? baileys.jidNormalizedUser(jid)
-      : jid;
+    return jidNormalizedUser ? jidNormalizedUser(jid) : jid;
   } catch {
     return jid;
   }
@@ -136,10 +136,7 @@ function isOwner(jid) {
 }
 
 function getText(msg) {
-  const content =
-    baileys.normalizeMessageContent?.(msg.message) ??
-    msg.message ??
-    {};
+  const content = normalizeMessageContent?.(msg.message) ?? msg.message ?? {};
 
   return (
     content.conversation ??
@@ -151,10 +148,7 @@ function getText(msg) {
 }
 
 function mentioned(msg) {
-  const content =
-    baileys.normalizeMessageContent?.(msg.message) ??
-    msg.message ??
-    {};
+  const content = normalizeMessageContent?.(msg.message) ?? msg.message ?? {};
 
   return content.extendedTextMessage?.contextInfo?.mentionedJid ?? [];
 }
@@ -231,6 +225,100 @@ function scheduleReconnect() {
       scheduleReconnect();
     });
   }, delay);
+}
+
+/* --------------------- WELCOME CARD (SVG → PNG) ------------------- */
+
+function escapeXml(value = "") {
+  return String(value).replace(/[<>&'"]/g, char => ({
+    "<": "&lt;",
+    ">": "&gt;",
+    "&": "&amp;",
+    "'": "&apos;",
+    "\"": "&quot;"
+  }[char]));
+}
+
+/**
+ * Genera l'SVG della welcome card.
+ * Layout: rettangolo nero arrotondato, avatar circolare a sinistra
+ * con bordo monocromatico, a destra handle bianco semibold e
+ * "benvenuto/a in \"NomeGruppo\"!" in grigio.
+ */
+function buildWelcomeSvg({ handle, groupName, avatarDataUrl }) {
+  const W = 900;
+  const H = 260;
+  const PAD = 32;
+  const AVATAR_R = 70;
+  const AVATAR_CX = PAD + AVATAR_R;
+  const AVATAR_CY = H / 2;
+  const TEXT_X = AVATAR_CX + AVATAR_R + 32;
+
+  const avatarImage = avatarDataUrl
+    ? `<image href="${escapeXml(avatarDataUrl)}"
+              x="${AVATAR_CX - AVATAR_R}"
+              y="${AVATAR_CY - AVATAR_R}"
+              width="${AVATAR_R * 2}"
+              height="${AVATAR_R * 2}"
+              clip-path="url(#clipAvatar)"
+              preserveAspectRatio="xMidYMid slice"/>`
+    : "";
+
+  return `
+<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+  <defs>
+    <clipPath id="clipAvatar">
+      <circle cx="${AVATAR_CX}" cy="${AVATAR_CY}" r="${AVATAR_R}"/>
+    </clipPath>
+  </defs>
+
+  <!-- card: nero profondo, bordo sottile, angoli arrotondati -->
+  <rect x="1" y="1" width="${W - 2}" height="${H - 2}"
+        rx="28" ry="28"
+        fill="#0A0A0A" stroke="#2C2C2E" stroke-width="2"/>
+
+  <!-- avatar background -->
+  <circle cx="${AVATAR_CX}" cy="${AVATAR_CY}" r="${AVATAR_R}" fill="#1C1C1E"/>
+  ${avatarImage}
+
+  <!-- bordo avatar monocromatico -->
+  <circle cx="${AVATAR_CX}" cy="${AVATAR_CY}" r="${AVATAR_R}"
+          fill="none" stroke="#3A3A3C" stroke-width="2"/>
+
+  <!-- handle -->
+  <text x="${TEXT_X}" y="${AVATAR_CY - 8}"
+        font-family="Inter, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif"
+        font-size="34" font-weight="600" fill="#FFFFFF">${escapeXml(handle)}</text>
+
+  <!-- benvenuto/a in "Gruppo" -->
+  <text x="${TEXT_X}" y="${AVATAR_CY + 38}"
+        font-family="Inter, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif"
+        font-size="26" font-weight="300" fill="#8E8E93">${escapeXml(`benvenuto/a in "${groupName}"!`)}</text>
+</svg>`;
+}
+
+async function buildWelcomeCardPng({ handle, groupName, avatarUrl }) {
+  // Prova a scaricare la pfp e convertirla in data URL per l'SVG
+  let avatarDataUrl = "";
+
+  if (avatarUrl) {
+    try {
+      const res = await fetch(avatarUrl);
+      if (res.ok) {
+        const buffer = Buffer.from(await res.arrayBuffer());
+        const mime = res.headers.get("content-type") || "image/jpeg";
+        avatarDataUrl = `data:${mime};base64,${buffer.toString("base64")}`;
+      }
+    } catch (error) {
+      console.error("WELCOME AVATAR FETCH:", error.message);
+    }
+  }
+
+  const svg = buildWelcomeSvg({ handle, groupName, avatarDataUrl });
+
+  return sharp(Buffer.from(svg))
+    .png()
+    .toBuffer();
 }
 
 /* ------------------------------- START ---------------------------- */
@@ -328,6 +416,7 @@ async function start() {
       }
     }
 
+    /* ---------------------- WELCOME (gruppo) --------------------- */
     currentSock.ev.on(
       "group-participants.update",
       async event => {
@@ -335,11 +424,44 @@ async function start() {
           const settings = groupSettings(event.id);
 
           if (event.action === "add" && settings.welcome) {
+            // recupera nome gruppo una sola volta
+            let groupName = "";
+            try {
+              const metadata = await currentSock.groupMetadata(event.id);
+              groupName = metadata.subject || "";
+            } catch (error) {
+              console.error("WELCOME METADATA:", error.message);
+            }
+
             for (const user of event.participants) {
-              await currentSock.sendMessage(event.id, {
-                text: `Benvenuto/a @${jidNumber(user)}!`,
-                mentions: [user]
-              });
+              try {
+                const avatarUrl =
+                  await currentSock
+                    .profilePictureUrl(user, "image")
+                    .catch(() => "");
+
+                const handle = `@${jidNumber(user)}`;
+
+                const png = await buildWelcomeCardPng({
+                  handle,
+                  groupName: groupName || "questo gruppo",
+                  avatarUrl
+                });
+
+                await currentSock.sendMessage(event.id, {
+                  image: png,
+                  caption: `Benvenuto/a @${jidNumber(user)}!`,
+                  mentions: [user]
+                });
+              } catch (error) {
+                console.error("WELCOME CARD:", error.message);
+
+                // fallback testuale se qualcosa va storto
+                await currentSock.sendMessage(event.id, {
+                  text: `Benvenuto/a @${jidNumber(user)} in "${groupName || "questo gruppo"}"!`,
+                  mentions: [user]
+                });
+              }
             }
           }
 
@@ -447,11 +569,10 @@ async function start() {
             return isOwner(sender) || await isAdmin();
           }
 
-          // --- modalità private: solo owner/admin possono usare comandi ---
+          // modalità private: solo owner/admin possono usare comandi
           if (isGroup(chat) && settings?.mode === "private") {
             const allowed = isOwner(sender) || await isAdmin();
             if (!allowed) {
-              // silenzioso: nessuna risposta, nessuno spam
               continue;
             }
           }
@@ -482,8 +603,7 @@ async function start() {
 .vv   (rispondi a un view-once)
 
 Comandi di moderazione riservati agli amministratori.
-In modalità private, tutti i comandi sono riservati a owner/admin.
-Il bot deve essere amministratore per rimuovere messaggi o membri.`
+In modalità private, tutti i comandi sono riservati a owner/admin.`
                 );
                 break;
 
@@ -955,7 +1075,7 @@ Il bot deve essere amministratore per rimuovere messaggi o membri.`
                 }
 
                 const ctx =
-                  baileys.normalizeMessageContent?.(msg.message)?.extendedTextMessage
+                  normalizeMessageContent?.(msg.message)?.extendedTextMessage
                     ?.contextInfo ??
                   msg.message?.extendedTextMessage?.contextInfo;
 
@@ -985,14 +1105,18 @@ Il bot deve essere amministratore per rimuovere messaggi o membri.`
               }
 
               case "vv": {
-                // Recupera un media "visualizza una volta" già consumato
+                // Rispondi a un view-once con .vv
+                const normalized = normalizeMessageContent?.(msg.message) ?? msg.message;
+
                 const ctx =
-                  msg.message?.extendedTextMessage?.contextInfo ??
-                  msg.message?.imageMessage?.contextInfo ??
-                  msg.message?.videoMessage?.contextInfo;
+                  normalized?.extendedTextMessage?.contextInfo ??
+                  normalized?.imageMessage?.contextInfo ??
+                  normalized?.videoMessage?.contextInfo ??
+                  normalized?.audioMessage?.contextInfo;
 
                 const quoted = ctx?.quotedMessage;
                 const quotedId = ctx?.stanzaId;
+                const quotedParticipant = ctx?.participant;
 
                 if (!quoted || !quotedId) {
                   await reply(
@@ -1001,11 +1125,25 @@ Il bot deve essere amministratore per rimuovere messaggi o membri.`
                   break;
                 }
 
-                const inner =
-                  quoted.viewOnceMessageV2?.message ||
-                  quoted.viewOnceMessage?.message ||
-                  quoted.viewOnceMessageV2Extension?.message ||
-                  null;
+                // Il contenuto può essere annidato in vari wrapper
+                const candidates = [
+                  quoted.viewOnceMessageV2?.message,
+                  quoted.viewOnceMessage?.message,
+                  quoted.viewOnceMessageV2Extension?.message,
+                  quoted
+                ].filter(Boolean);
+
+                let inner = null;
+                for (const candidate of candidates) {
+                  if (
+                    candidate?.imageMessage ||
+                    candidate?.videoMessage ||
+                    candidate?.audioMessage
+                  ) {
+                    inner = candidate;
+                    break;
+                  }
+                }
 
                 if (!inner) {
                   await reply(
@@ -1014,9 +1152,8 @@ Il bot deve essere amministratore per rimuovere messaggi o membri.`
                   break;
                 }
 
-                const mediaType = Object.keys(inner).find(key =>
-                  ["imageMessage", "videoMessage", "audioMessage"].includes(key)
-                );
+                const mediaType = ["imageMessage", "videoMessage", "audioMessage"]
+                  .find(key => inner[key]);
 
                 if (!mediaType) {
                   await reply("Tipo di media non supportato.");
@@ -1033,7 +1170,7 @@ Il bot deve essere amministratore per rimuovere messaggi o membri.`
                         remoteJid: chat,
                         id: quotedId,
                         fromMe: false,
-                        participant: ctx?.participant
+                        participant: quotedParticipant
                       }
                     },
                     "buffer",
