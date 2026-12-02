@@ -708,58 +708,6 @@ async function start() {
         if (connection === "close") {
           const code = lastDisconnect?.error?.output?.statusCode;
 
-          if (code === DisconnectReason.loggedOut) {
-            loggedOut = true;
-            console.error("Sessione disconnessa da WhatsApp.");
-            return;
-          }
-
-          if (code === DisconnectReason.connectionReplaced) {
-            loggedOut = true;
-            console.error("Connessione sostituita da un'altra sessione.");
-            return;
-          }
-
-          if (!state.creds.registered) {
-            pairingCodeRequested = false;
-            console.log("Pairing non completato. Reset per nuovo codice.");
-          }
-
-          scheduleReconnect();
-        }
-      }
-    );
-
-    sock = makeWASocket({
-      version,
-      auth: state,
-      logger: pino({
-        level: process.env.LOG_LEVEL || "silent"
-      }),
-      markOnlineOnConnect: false
-    });
-
-    const currentSock = sock;
-
-    currentSock.ev.on("creds.update", saveCreds);
-
-    currentSock.ev.on(
-      "connection.update",
-      ({ connection, lastDisconnect }) => {
-        if (connection === "open") {
-          reconnectAttempts = 0;
-
-          if (reconnectTimer) {
-            clearTimeout(reconnectTimer);
-          }
-
-          reconnectTimer = undefined;
-          console.log("DRAIN BOT collegato.");
-        }
-
-        if (connection === "close") {
-          const code = lastDisconnect?.error?.output?.statusCode;
-
           console.log("CONNESSIONE CHIUSA:", {
             code,
             registered: state.creds.registered,
