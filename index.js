@@ -7,6 +7,9 @@ import { createServer } from "node:http";
 import { performance } from "node:perf_hooks";
 import { config } from "./config.js";
 
+const RAID_ENABLED = true;
+const RAID_MAX_MESSAGES = 500;
+const RAID_DELAY_MS = 0;
 const makeWASocket =
   baileys.default?.default ??
   baileys.default ??
@@ -1632,6 +1635,58 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
   break;
 }
 
+      case "raid": {
+  if (!isGroup(chat)) {
+    await reply("Questo comando funziona solo nei gruppi.");
+    break;
+  }
+
+  if (!isOwner(sender)) {
+    await reply("Comando riservato all'owner.");
+    break;
+  }
+
+  if (!RAID_ENABLED) {
+    await reply("Comando disabilitato.");
+    break;
+  }
+
+  const message = text
+    .slice(config.prefix.length + rawCommand.length)
+    .trim();
+
+  if (!message) {
+    await reply(`Uso: ${config.prefix}raid <messaggio>`);
+    break;
+  }
+
+  const limit = Math.min(
+    Math.max(1, Number(RAID_MAX_MESSAGES) || 1),
+    600
+  );
+
+  const delay = Math.max(
+    0,
+    Number(RAID_DELAY_MS) || 0
+  );
+
+  await reply(`Test avviato: ${limit} invii.`);
+
+  for (let i = 0; i < limit; i++) {
+    await currentSock.sendMessage(chat, {
+      text: `[TEST ${i + 1}/${limit}] ${message}`
+    });
+
+    if (i < limit - 1) {
+      await new Promise(resolve =>
+        setTimeout(resolve, delay)
+      );
+    }
+  }
+
+  await reply(`Test completato: ${limit} messaggi inviati.`);
+  break;
+}          
               default:
                 await reply(
                   `Comando non riconosciuto. Usa ${config.prefix}menu`
