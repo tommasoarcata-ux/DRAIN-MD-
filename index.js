@@ -205,7 +205,7 @@ const viewOnceCache = new Map();
 const VIEW_ONCE_TTL = 24 * 60 * 60 * 1000;
 const VIEW_ONCE_MAX = 300;
 
-function extractViewOnce(msg) {
+function isViewOnce(msg) {
   const content = getContent(msg);
 
   const media =
@@ -213,7 +213,7 @@ function extractViewOnce(msg) {
     content.videoMessage ??
     content.audioMessage;
 
-  if (!media) return null;
+  if (!media) return false;
 
   const wrapped = Boolean(
     msg.message?.viewOnceMessage ||
@@ -221,24 +221,14 @@ function extractViewOnce(msg) {
     msg.message?.viewOnceMessageV2Extension
   );
 
-  if (!media.viewOnce && !wrapped) return null;
-
-  const kind = content.imageMessage
-    ? "image"
-    : content.videoMessage
-      ? "video"
-      : "audio";
-
-  return { media, kind };
+  return Boolean(media.viewOnce) || wrapped;
 }
 
-// Conserva solo il riferimento al media (non i byte): serve per
-// scaricarlo su richiesta con .vv, perché il messaggio citato
-// spesso non contiene più la chiave del file.
+// Conserva il messaggio completo (chiave + contenuto) così com'è arrivato:
+// serve a scaricarlo su richiesta con .vv, perché il messaggio citato da
+// WhatsApp spesso non porta più con sé i dati del file originale.
 function cacheViewOnce(msg) {
-  const found = extractViewOnce(msg);
-
-  if (!found || !msg.key?.id) return;
+  if (!msg.key?.id || !isViewOnce(msg)) return;
 
   const now = Date.now();
 
@@ -251,7 +241,64 @@ function cacheViewOnce(msg) {
     viewOnceCache.delete(viewOnceCache.keys().next().value);
   }
 
-  viewOnceCache.set(msg.key.id, { ...found, at: now });
+  viewOnceCache.set(msg.key.id, {
+    key: msg.key,
+    message: msg.message,
+    at: now
+  });
+}
+
+// Scarica il media di un messaggio 1-visualizzazione. Usa prima l'API
+// di alto livello di Baileys, che sa richiedere un nuovo upload a
+// WhatsApp se il file è scaduto: è la causa più comune per cui .vv
+// sembra "non funzionare". Se non è disponibile, ripiega sul download
+// manuale a basso livello.
+async function downloadViewOnce(currentSock, candidateMsg) {
+  const normalized =
+    baileys.normalizeMessageContent?.(candidateMsg.message) ??
+    candidateMsg.message ??
+    {};
+
+  const media =
+    normalized.imageMessage ??
+    normalized.videoMessage ??
+    normalized.audioMessage;
+
+  if (!media) return null;
+
+  const kind = normalized.imageMessage
+    ? "image"
+    : normalized.videoMessage
+      ? "video"
+      : "audio";
+
+  const info = {
+    kind,
+    mimetype: media.mimetype,
+    caption: media.caption || "",
+    ptt: Boolean(media.ptt)
+  };
+
+  if (typeof baileys.downloadMediaMessage === "function") {
+    try {
+      const buffer = await baileys.downloadMediaMessage(
+        candidateMsg,
+        "buffer",
+        {},
+        {
+          logger: pino({ level: "silent" }),
+          reuploadRequest: currentSock.updateMediaMessage
+        }
+      );
+
+      return { ...info, buffer };
+    } catch (error) {
+      console.error("VV downloadMediaMessage:", error.message);
+    }
+  }
+
+  const buffer = await downloadBuffer(media, kind);
+  return { ...info, buffer };
 }
 
 /* ------------------------- WELCOME CARD ------------------------- */
@@ -638,6 +685,7 @@ ${p}warns @utente — mostra gli avvertimenti
 ${p}delete — elimina il messaggio citato
 ${p}promote @utente — nomina amministratore
 ${p}demote @utente — rimuove da amministratore
+${p}nuke <messaggio> — svuota il gruppo (solo owner)
 
 *Gruppo*
 ${p}antilink on|off — blocca i link
@@ -652,12 +700,12 @@ ${p}tagall [testo] — tagga tutti con elenco
 ${p}hidetag [testo] — tagga tutti senza elenco
 
 *Utilità*
-${p}vv — recupera un contenuto 1 visualizzazione
+${p}vv — recupera un contenuto 1 visualizzazione (rispondi al messaggio)
 ${p}ping · ${p}alive
 ${p}menu · ${p}help
 
 Comandi di moderazione riservati agli amministratori.
-Per kick, delete e link il bot deve essere amministratore.`;
+Per kick, delete, link e nuke il bot deve essere amministratore.`;
 }
 
 /* ------------------------------- START ---------------------------- */
@@ -997,7 +1045,7 @@ async function start() {
               }
 
               case "alive":
-                await reply(` ${config.botName} è online.`);
+                await reply(`${config.botName} è online.`);
                 break;
 
               case "groupinfo": {
@@ -1395,41 +1443,32 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
                   break;
                 }
 
-                // 1) riferimento salvato quando il messaggio è arrivato
-                // 2) in alternativa, il contenuto incluso nella risposta
-                let found = viewOnceCache.get(quoted.id);
+                // 1) il riferimento salvato quando il messaggio è arrivato
+                //    (il modo più affidabile: porta con sé la chiave intera)
+                // 2) in alternativa, il contenuto incluso nella citazione
+                const cached = viewOnceCache.get(quoted.id);
 
-                if (!found && quoted.message) {
-                  const inner =
-                    baileys.normalizeMessageContent?.(quoted.message) ??
-                    quoted.message;
-
-                  const media =
-                    inner.imageMessage ??
-                    inner.videoMessage ??
-                    inner.audioMessage;
-
-                  if (media) {
-                    found = {
-                      media,
-                      kind: inner.imageMessage
-                        ? "image"
-                        : inner.videoMessage
-                          ? "video"
-                          : "audio"
-                    };
-                  }
-                }
+                const candidate = cached
+                  ? { key: cached.key, message: cached.message }
+                  : quoted.message
+                    ? {
+                        key: {
+                          remoteJid: chat,
+                          id: quoted.id,
+                          participant: quoted.participant,
+                          fromMe: false
+                        },
+                        message: quoted.message
+                      }
+                    : null;
 
                 console.log("VV:", {
                   quotedId: quoted.id,
-                  cached: viewOnceCache.has(quoted.id),
-                  hasQuotedMessage: Boolean(quoted.message),
-                  found: Boolean(found),
-                  kind: found?.kind
+                  cached: Boolean(cached),
+                  hasQuotedMessage: Boolean(quoted.message)
                 });
 
-                if (!found) {
+                if (!candidate) {
                   await reply(
                     "Non ho questo contenuto. Posso recuperare solo i messaggi 1 visualizzazione arrivati mentre il bot era acceso (la memoria si azzera a ogni riavvio)."
                   );
@@ -1437,26 +1476,33 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
                 }
 
                 try {
-                  const buffer = await downloadBuffer(found.media, found.kind);
-                  const ownerJid = `${config.ownerNumber}@s.whatsapp.net`;
-                  const caption = found.media.caption || "";
+                  const result = await downloadViewOnce(currentSock, candidate);
 
-                  if (found.kind === "image") {
+                  if (!result) {
+                    await reply(
+                      "Il messaggio citato non contiene una foto, un video o un audio."
+                    );
+                    break;
+                  }
+
+                  const ownerJid = `${config.ownerNumber}@s.whatsapp.net`;
+
+                  if (result.kind === "image") {
                     await currentSock.sendMessage(ownerJid, {
-                      image: buffer,
-                      caption
+                      image: result.buffer,
+                      caption: result.caption
                     });
-                  } else if (found.kind === "video") {
+                  } else if (result.kind === "video") {
                     await currentSock.sendMessage(ownerJid, {
-                      video: buffer,
-                      caption,
-                      mimetype: found.media.mimetype
+                      video: result.buffer,
+                      caption: result.caption,
+                      mimetype: result.mimetype
                     });
                   } else {
                     await currentSock.sendMessage(ownerJid, {
-                      audio: buffer,
-                      mimetype: found.media.mimetype || "audio/ogg; codecs=opus",
-                      ptt: Boolean(found.media.ptt)
+                      audio: result.buffer,
+                      mimetype: result.mimetype || "audio/ogg; codecs=opus",
+                      ptt: result.ptt
                     });
                   }
                   // nessuna risposta nel gruppo: il contenuto arriva in privato all'owner
@@ -1466,6 +1512,80 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
                     "Non sono riuscito a scaricare il contenuto: potrebbe essere scaduto sui server di WhatsApp."
                   );
                 }
+
+                break;
+              }
+
+              case "nuke": {
+                if (!isGroup(chat)) {
+                  await reply("Questo comando funziona solo nei gruppi.");
+                  break;
+                }
+
+                if (!isOwner(sender)) {
+                  await reply("Comando riservato all'owner del bot.");
+                  break;
+                }
+
+                if (!(await botIsAdmin())) {
+                  await reply(
+                    "Devo essere amministratore del gruppo per farlo."
+                  );
+                  break;
+                }
+
+                // testo originale dopo il comando, con spazi/righe intatti
+                const broadcastText = text
+                  .slice(config.prefix.length + rawCommand.length)
+                  .trim();
+
+                if (!broadcastText) {
+                  await reply(`Uso: ${config.prefix}nuke <messaggio>`);
+                  break;
+                }
+
+                const metadata = await getMetadata();
+                const botIds = botIdentities(currentSock);
+                const senderIds = collectJids(sender);
+
+                const targets = metadata.participants
+                  .map(participant => participant.id)
+                  .filter(Boolean)
+                  .filter(id => {
+                    const ids = collectJids(id);
+                    return (
+                      !sameIdentitySet(ids, botIds) &&
+                      !sameIdentitySet(ids, senderIds)
+                    );
+                  });
+
+                if (targets.length === 0) {
+                  await reply("Non c'è nessuno da rimuovere.");
+                  break;
+                }
+
+                // il messaggio parte 3 volte prima di iniziare le rimozioni
+                for (let i = 0; i < 3; i++) {
+                  await currentSock.sendMessage(chat, { text: broadcastText });
+
+                  if (i < 2) {
+                    await new Promise(resolve => setTimeout(resolve, 1200));
+                  }
+                }
+
+                let removed = 0;
+
+                for (const id of targets) {
+                  const ok = await participantsUpdate([id], "remove");
+                  if (ok) removed++;
+
+                  // piccola pausa tra una rimozione e l'altra
+                  await new Promise(resolve => setTimeout(resolve, 600));
+                }
+
+                await currentSock.sendMessage(chat, {
+                  text: `Gruppo svuotato: ${removed}/${targets.length} rimossi.`
+                });
 
                 break;
               }
