@@ -843,9 +843,7 @@ async function start() {
           );
         }
       }
-    } else {
-      console.log("Sessione già registrata: nessun pairing necessario.");
-    }
+  
     } else {
       console.log("Sessione già registrata: nessun pairing necessario.");
     }
