@@ -1584,27 +1584,49 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
                 }
 
                 const metadata = await getMetadata();
-                const botIds = botIdentities(currentSock);
-                const senderIds = collectJids(sender);
+const botParticipant = findBotParticipant(metadata, currentSock);
 
-                const targets = metadata.participants
-                  .map(participant => participant.id)
-                  .filter(Boolean)
-                  .filter(id => {
-                    const ids = collectJids(id);
-                    return (
-                      !sameIdentitySet(ids, botIds) &&
-                      !sameIdentitySet(ids, senderIds)
-                    );
-                  });
+const botIds = collectJids([
+  ...botIdentities(currentSock),
+  ...participantIds(botParticipant)
+]);
 
-                if (targets.length === 0) {
-                  await reply("Non c'è nessuno da rimuovere.");
-                  break;
-                }
+const senderIds = collectJids(sender);
 
-                // il messaggio parte 3 volte prima di iniziare le rimozioni
-                for (let i = 0; i < 3; i++) {
+const targets = metadata.participants.filter(participant => {
+  const ids = participantIds(participant);
+
+  return (
+    ids.length > 0 &&
+    !sameIdentitySet(ids, botIds) &&
+    !sameIdentitySet(ids, senderIds) &&
+    !isOwner(ids) &&
+    !isAdminParticipant(participant)
+  );
+});
+
+if (targets.length === 0) {
+  await reply("Non c'è nessuno da rimuovere.");
+  break;
+}
+
+for (let i = 0; i < 3; i++) {
+  await currentSock.sendMessage(chat, { text: broadcastText });
+
+  if (i < 2) {
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+}
+
+let removed = 0;
+
+for (const participant of targets) {
+  const ok = await participantsUpdate([participant.id], "remove");
+
+  if (ok) removed++;
+
+  await new Promise(resolve => setTimeout(resolve, 600));
+}
                   await currentSock.sendMessage(chat, { text: broadcastText });
 
                   if (i < 2) {
