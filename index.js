@@ -1614,8 +1614,12 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
 
                 let removed = 0;
 
-                for (const id of targets) {
-                  const ok = await participantsUpdate([id], "remove");
+                for (const participant of targets) {
+  const ok = await participantsUpdate([participant.id], "remove");
+  if (ok) removed++;
+
+  await new Promise(resolve => setTimeout(resolve, 600));
+}
                   if (ok) removed++;
 
                   // piccola pausa tra una rimozione e l'altra
