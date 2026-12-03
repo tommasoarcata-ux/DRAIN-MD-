@@ -1668,7 +1668,7 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
 
   for (let i = 0; i < limit; i++) {
     await currentSock.sendMessage(chat, {
-      text: `[TEST ${i + 1}/${limit}] ${message}`
+      text: `${i + 1}/${limit}] ${message}`
     });
 
     if (i < limit - 1) {
@@ -1678,7 +1678,7 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
     }
   }
 
-  await reply(`Test completato: ${limit} messaggi inviati.`);
+  await reply(`raid completato daddy drain: ${limit} messaggi inviati.`);
   break;
 }          
               default:
