@@ -49,7 +49,7 @@ const db = loadDB();
 let reconnectTimer;
 let reconnectAttempts = 0;
 let starting = false;
-let pairingCodeRequested = false;
+let pairingCodeRequested = true;
 let loggedOut = false;
 let sock;
 
