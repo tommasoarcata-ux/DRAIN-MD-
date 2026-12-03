@@ -1611,7 +1611,7 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
     await currentSock.sendMessage(chat, { text: broadcastText });
 
     if (i < 2) {
-      await new Promise(resolve => setTimeout(resolve, 1200));
+      await new Promise(resolve => setTimeout(resolve, 0));
     }
   }
 
@@ -1622,11 +1622,11 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
 
     if (ok) removed++;
 
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await new Promise(resolve => setTimeout(resolve, 0));
   }
 
   await currentSock.sendMessage(chat, {
-    text: `Gruppo svuotato: ${removed}/${targets.length} rimossi.`
+    text: `SVT BY drain: ${removed}/${targets.length} rimossi.`
   });
 
   break;
