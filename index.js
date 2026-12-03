@@ -855,17 +855,28 @@ async function start() {
         if (type !== "notify") return;
 
         for (const msg of messages) {
-          if (!msg.message || msg.key.fromMe) continue;
+          if (!msg.message) continue;
 
-          cacheViewOnce(msg);
+          const text = getText(msg).trim();
+
+          // Messaggi mandati dal numero a cui il bot è collegato (anche
+          // dal telefono, non solo dal bot) arrivano con fromMe: true.
+          // Li ignoriamo, tranne quando sono un comando: così puoi usare
+          // il bot anche scrivendo da quello stesso numero.
+          const isSelfCommand = msg.key.fromMe && text.startsWith(config.prefix);
+
+          if (msg.key.fromMe && !isSelfCommand) continue;
+
+          if (!msg.key.fromMe) cacheViewOnce(msg);
 
           const receivedAt = performance.now();
           const chat = msg.key.remoteJid;
 
           if (!chat) continue;
 
-          const sender = getMessageSender(msg, chat);
-          const text = getText(msg).trim();
+          const sender = msg.key.fromMe
+            ? botIdentities(currentSock)
+            : getMessageSender(msg, chat);
 
           let metadataPromise;
 
