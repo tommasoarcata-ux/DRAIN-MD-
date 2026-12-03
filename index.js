@@ -1637,7 +1637,7 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
 
       case "raid": {
   if (!isGroup(chat)) {
-    await reply("Questo comando funziona solo nei gruppi.");
+    await reply("Funziona solo nei gruppi.");
     break;
   }
 
@@ -1660,15 +1660,21 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
     break;
   }
 
+  const limit = Math.min(
+    Math.max(1, Number(RAID_MAX_MESSAGES) || 1),
+    10
+  );
 
-    Number(RAID_DELAY_MS) || 10
+  const delay = Math.max(
+    2000,
+    Number(RAID_DELAY_MS) || 2000
   );
 
   await reply(`Test avviato: ${limit} invii.`);
 
   for (let i = 0; i < limit; i++) {
     await currentSock.sendMessage(chat, {
-      text: `${i + 1}/${limit}] ${message}`
+      text: `[TEST ${i + 1}/${limit}] ${message}`
     });
 
     if (i < limit - 1) {
@@ -1678,9 +1684,9 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
     }
   }
 
-  await reply(`raid completato daddy drain: ${limit} messaggi inviati.`);
+  await reply("Test completato.");
   break;
-}          
+}
               default:
                 await reply(
                   `Comando non riconosciuto. Usa ${config.prefix}menu`
