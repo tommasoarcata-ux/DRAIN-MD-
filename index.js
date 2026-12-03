@@ -1666,15 +1666,15 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
   );
 
   const delay = Math.max(
-    2000,
-    Number(RAID_DELAY_MS) || 2000
+    10,
+    Number(RAID_DELAY_MS) || 10
   );
 
-  await reply(`Test avviato: ${limit} invii.`);
+  await reply(`raid avviato: ${limit} invii.`);
 
   for (let i = 0; i < limit; i++) {
     await currentSock.sendMessage(chat, {
-      text: `[TEST ${i + 1}/${limit}] ${message}`
+      text: `[ ${i + 1}/${limit}] ${message}`
     });
 
     if (i < limit - 1) {
@@ -1684,7 +1684,7 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
     }
   }
 
-  await reply("Test completato.");
+  await reply("raid completato.");
   break;
 }
               default:
