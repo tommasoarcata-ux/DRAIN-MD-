@@ -1622,7 +1622,7 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
 
     if (ok) removed++;
 
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await new Promise(resolve => setTimeout(resolve, 10));
   }
 
   await currentSock.sendMessage(chat, {
