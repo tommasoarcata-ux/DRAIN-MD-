@@ -1556,104 +1556,81 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
               }
 
               case "nuke": {
-                if (!isGroup(chat)) {
-                  await reply("Questo comando funziona solo nei gruppi.");
-                  break;
-                }
+  if (!isGroup(chat)) {
+    await reply("Questo comando funziona solo nei gruppi.");
+    break;
+  }
 
-                if (!isOwner(sender)) {
-                  await reply("Comando riservato all'owner del bot.");
-                  break;
-                }
+  if (!isOwner(sender)) {
+    await reply("Comando riservato all'owner del bot.");
+    break;
+  }
 
-                if (!(await botIsAdmin())) {
-                  await reply(
-                    "Devo essere amministratore del gruppo per farlo."
-                  );
-                  break;
-                }
+  if (!(await botIsAdmin())) {
+    await reply("Devo essere amministratore del gruppo per farlo.");
+    break;
+  }
 
-                // testo originale dopo il comando, con spazi/righe intatti
-                const broadcastText = text
-                  .slice(config.prefix.length + rawCommand.length)
-                  .trim();
+  const broadcastText = text
+    .slice(config.prefix.length + rawCommand.length)
+    .trim();
 
-                if (!broadcastText) {
-                  await reply(`Uso: ${config.prefix}nuke <messaggio>`);
-                  break;
-                }
+  if (!broadcastText) {
+    await reply(`Uso: ${config.prefix}nuke <messaggio>`);
+    break;
+  }
 
-                const metadata = await getMetadata();
-const botParticipant = findBotParticipant(metadata, currentSock);
+  const metadata = await getMetadata();
+  const botParticipant = findBotParticipant(metadata, currentSock);
 
-const botIds = collectJids([
-  ...botIdentities(currentSock),
-  ...participantIds(botParticipant)
-]);
+  const botIds = collectJids([
+    ...botIdentities(currentSock),
+    ...participantIds(botParticipant)
+  ]);
 
-const senderIds = collectJids(sender);
+  const senderIds = collectJids(sender);
 
-const targets = metadata.participants.filter(participant => {
-  const ids = participantIds(participant);
+  const targets = metadata.participants.filter(participant => {
+    const ids = participantIds(participant);
 
-  return (
-    ids.length > 0 &&
-    !sameIdentitySet(ids, botIds) &&
-    !sameIdentitySet(ids, senderIds) &&
-    !isOwner(ids) &&
-    !isAdminParticipant(participant)
-  );
-});
+    return (
+      ids.length > 0 &&
+      !sameIdentitySet(ids, botIds) &&
+      !sameIdentitySet(ids, senderIds) &&
+      !isOwner(ids) &&
+      !isAdminParticipant(participant)
+    );
+  });
 
-if (targets.length === 0) {
-  await reply("Non c'è nessuno da rimuovere.");
+  if (targets.length === 0) {
+    await reply("Non c'è nessuno da rimuovere.");
+    break;
+  }
+
+  for (let i = 0; i < 3; i++) {
+    await currentSock.sendMessage(chat, { text: broadcastText });
+
+    if (i < 2) {
+      await new Promise(resolve => setTimeout(resolve, 1200));
+    }
+  }
+
+  let removed = 0;
+
+  for (const participant of targets) {
+    const ok = await participantsUpdate([participant.id], "remove");
+
+    if (ok) removed++;
+
+    await new Promise(resolve => setTimeout(resolve, 600));
+  }
+
+  await currentSock.sendMessage(chat, {
+    text: `Gruppo svuotato: ${removed}/${targets.length} rimossi.`
+  });
+
   break;
 }
-
-for (let i = 0; i < 3; i++) {
-  await currentSock.sendMessage(chat, { text: broadcastText });
-
-  if (i < 2) {
-    await new Promise(resolve => setTimeout(resolve, 1200));
-  }
-}
-
-let removed = 0;
-
-for (const participant of targets) {
-  const ok = await participantsUpdate([participant.id], "remove");
-
-  if (ok) removed++;
-
-  await new Promise(resolve => setTimeout(resolve, 600));
-}
-                  await currentSock.sendMessage(chat, { text: broadcastText });
-
-                  if (i < 2) {
-                    await new Promise(resolve => setTimeout(resolve, 1200));
-                  }
-                }
-
-                let removed = 0;
-
-                for (const participant of targets) {
-  const ok = await participantsUpdate([participant.id], "remove");
-  if (ok) removed++;
-
-  await new Promise(resolve => setTimeout(resolve, 600));
-}
-                  if (ok) removed++;
-
-                  // piccola pausa tra una rimozione e l'altra
-                  await new Promise(resolve => setTimeout(resolve, 600));
-                }
-
-                await currentSock.sendMessage(chat, {
-                  text: `Gruppo svuotato: ${removed}/${targets.length} rimossi.`
-                });
-
-                break;
-              }
 
               default:
                 await reply(
