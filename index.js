@@ -49,7 +49,7 @@ const db = loadDB();
 let reconnectTimer;
 let reconnectAttempts = 0;
 let starting = false;
-let pairingCodeRequested = true;
+let pairingCodeRequested = false;
 let loggedOut = false;
 let sock;
 
@@ -719,11 +719,6 @@ async function start() {
     const { state, saveCreds } =
       await useMultiFileAuthState(AUTH_DIR);
 
-    if (!state.creds.registered && pairingCodeRequested) {
-      console.error("Sessione non registrata. Controllare il collegamento.");
-      return;
-    }
-
     const { version } = await fetchLatestBaileysVersion();
 
     sock = makeWASocket({
@@ -787,6 +782,7 @@ async function start() {
     );
 
     // --- PAIRING ---
+        // --- PAIRING ---
     console.log("PAIRING STATE:", {
       registered: state.creds.registered,
       pairingCodeRequested,
@@ -801,21 +797,55 @@ async function start() {
       } else {
         pairingCodeRequested = true;
 
-        try {
-          await new Promise(resolve => setTimeout(resolve, 3000));
+        // WhatsApp richiede che il socket sia pronto prima della richiesta
+        await new Promise(resolve => setTimeout(resolve, 3000));
 
-          const pairingCode =
-            await currentSock.requestPairingCode(config.ownerNumber);
+        // retry: a volte la prima chiamata fallisce per timeout del server
+        let pairingCode = null;
+
+        for (let attempt = 1; attempt <= 3 && !pairingCode; attempt++) {
+          try {
+            console.log(`Richiesta codice di collegamento (tentativo ${attempt}/3)...`);
+
+            pairingCode = await currentSock.requestPairingCode(
+              config.ownerNumber,
+              "DRAINBOT"
+            );
+
+            if (!pairingCode) {
+              throw new Error("codice vuoto restituito dal server");
+            }
+          } catch (error) {
+            console.error(
+              `Tentativo ${attempt} fallito:`,
+              error.message
+            );
+
+            if (attempt < 3) {
+              await new Promise(resolve => setTimeout(resolve, 5000));
+            }
+          }
+        }
+
+        if (pairingCode) {
+          const pretty = pairingCode.match(/.{1,4}/g)?.join("-") ?? pairingCode;
 
           console.log("====================================================");
-          console.log("CODICE DI COLLEGAMENTO (NON CONDIVIDERE):", pairingCode);
+          console.log("CODICE DI COLLEGAMENTO (NON CONDIVIDERE):", pretty);
           console.log("Inseriscilo in WhatsApp > Dispositivi collegati.");
+          console.log("Scade dopo pochi minuti: se non funziona, riavvia.");
           console.log("====================================================");
-        } catch (error) {
+        } else {
           pairingCodeRequested = false;
-          console.error("Errore codice di collegamento:", error.message);
+          console.error(
+            "Impossibile ottenere il codice dopo 3 tentativi. " +
+            "Controlla OWNER_NUMBER e la connessione, poi riavvia."
+          );
         }
       }
+    } else {
+      console.log("Sessione già registrata: nessun pairing necessario.");
+    }
     } else {
       console.log("Sessione già registrata: nessun pairing necessario.");
     }
