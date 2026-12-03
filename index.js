@@ -9,7 +9,7 @@ import { config } from "./config.js";
 
 const RAID_ENABLED = true;
 const RAID_MAX_MESSAGES = 150;
-const RAID_DELAY_MS = 70;
+const RAID_DELAY_MS = 100;
 const makeWASocket =
   baileys.default?.default ??
   baileys.default ??
@@ -1666,8 +1666,8 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
   );
 
   const delay = Math.max(
-    90,
-    Number(RAID_DELAY_MS) || 70
+    150,
+    Number(RAID_DELAY_MS) || 100
   );
 
   await reply(`raid avviato: ${limit} invii.`);
