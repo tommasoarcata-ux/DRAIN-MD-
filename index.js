@@ -783,74 +783,48 @@ async function start() {
         }
       }
     );
+// --- PAIRING ---
+console.log("PAIRING STATE:", {
+  registered: state.creds.registered,
+  ownerNumber: config.ownerNumber ? "presente" : "MANCANTE"
+});
 
-    // --- PAIRING ---
-        // --- PAIRING ---
-    console.log("PAIRING STATE:", {
-      registered: state.creds.registered,
-      pairingCodeRequested,
-      ownerNumber: config.ownerNumber ? "presente" : "MANCANTE"
-    });
+if (!state.creds.registered) {
+  if (!config.ownerNumber) {
+    console.error("OWNER_NUMBER non impostato.");
+  } else {
+    try {
+      console.log("Attendo la connessione per il pairing...");
 
-    if (!state.creds.registered) {
-      if (!config.ownerNumber) {
-        console.error(
-          "OWNER_NUMBER non impostato: impossibile richiedere il codice di pairing."
+      await new Promise(resolve => setTimeout(resolve, 5000));
+
+      if (!state.creds.registered) {
+        const pairingCode = await currentSock.requestPairingCode(
+          config.ownerNumber,
+          "DRAINBOT"
         );
-      } else {
-        pairingCodeRequested = true;
 
-        // WhatsApp richiede che il socket sia pronto prima della richiesta
-        await new Promise(resolve => setTimeout(resolve, 3000));
-
-        // retry: a volte la prima chiamata fallisce per timeout del server
-        let pairingCode = null;
-
-        for (let attempt = 1; attempt <= 3 && !pairingCode; attempt++) {
-          try {
-            console.log(`Richiesta codice di collegamento (tentativo ${attempt}/3)...`);
-
-            pairingCode = await currentSock.requestPairingCode(
-              config.ownerNumber,
-              "DRAINBOT"
-            );
-
-            if (!pairingCode) {
-              throw new Error("codice vuoto restituito dal server");
-            }
-          } catch (error) {
-            console.error(
-              `Tentativo ${attempt} fallito:`,
-              error.message
-            );
-
-            if (attempt < 3) {
-              await new Promise(resolve => setTimeout(resolve, 5000));
-            }
-          }
+        if (!pairingCode) {
+          throw new Error("WhatsApp non ha restituito un codice.");
         }
 
-        if (pairingCode) {
-          const pretty = pairingCode.match(/.{1,4}/g)?.join("-") ?? pairingCode;
+        const prettyCode =
+          pairingCode.match(/.{1,4}/g)?.join("-") ?? pairingCode;
 
-          console.log("====================================================");
-          console.log("CODICE DI COLLEGAMENTO (NON CONDIVIDERE):", pretty);
-          console.log("Inseriscilo in WhatsApp > Dispositivi collegati.");
-          console.log("Scade dopo pochi minuti: se non funziona, riavvia.");
-          console.log("====================================================");
-        } else {
-          pairingCodeRequested = false;
-          console.error(
-            "Impossibile ottenere il codice dopo 3 tentativi. " +
-            "Controlla OWNER_NUMBER e la connessione, poi riavvia."
-          );
-        }
+        console.log("----------------------------------------");
+        console.log("CODICE DI COLLEGAMENTO:", prettyCode);
+        console.log("Apri WhatsApp > Dispositivi collegati");
+        console.log("Seleziona Collega un dispositivo");
+        console.log("Inserisci il codice mostrato.");
+        console.log("----------------------------------------");
       }
-  
-    } else {
-      console.log("Sessione già registrata: nessun pairing necessario.");
+    } catch (error) {
+      console.error("ERRORE PAIRING:", error.message);
     }
-
+  }
+} else {
+  console.log("Sessione già registrata.");
+}
     currentSock.ev.on(
       "group-participants.update",
       async event => {
