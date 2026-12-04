@@ -879,8 +879,13 @@ if (!state.creds.registered) {
 
           if (!chat) continue;
 
-          const sender = msg.key.fromMe
-            ? botIdentities(currentSock)
+                    const sender = msg.key.fromMe
+            ? collectJids([
+                ...botIdentities(currentSock),
+                config.ownerNumber
+                  ? `${config.ownerNumber}@s.whatsapp.net`
+                  : null
+              ])
             : getMessageSender(msg, chat);
 
           let metadataPromise;
