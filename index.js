@@ -783,48 +783,50 @@ async function start() {
         }
       }
     );
-// --- PAIRING ---
-console.log("PAIRING STATE:", {
-  registered: state.creds.registered,
-  ownerNumber: config.ownerNumber ? "presente" : "MANCANTE"
-});
+    // --- PAIRING ---
+    console.log("PAIRING STATE:", {
+      registered: state.creds.registered,
+      ownerNumber: config.ownerNumber ? "presente" : "MANCANTE"
+    });
 
-if (!state.creds.registered) {
-  if (!config.ownerNumber) {
-    console.error("OWNER_NUMBER non impostato.");
-  } else {
-    try {
-      console.log("Attendo la connessione per il pairing...");
+    if (!state.creds.registered) {
+      if (!config.ownerNumber) {
+        console.error("OWNER_NUMBER non impostato.");
+      } else {
+        // aspetta che il socket sia pronto (connection === "open"
+        // oppure che sia passato abbastanza tempo)
+        await new Promise(resolve => setTimeout(resolve, 8000));
 
-      await new Promise(resolve => setTimeout(resolve, 5000));
+        if (!state.creds.registered) {
+          try {
+            const pairingCode = await currentSock.requestPairingCode(
+              config.ownerNumber,
+              "DRAINBOT"
+            );
 
-      if (!state.creds.registered) {
-        const pairingCode = await currentSock.requestPairingCode(
-          config.ownerNumber,
-          "DRAINBOT"
-        );
+            if (!pairingCode) {
+              throw new Error("WhatsApp non ha restituito un codice.");
+            }
 
-        if (!pairingCode) {
-          throw new Error("WhatsApp non ha restituito un codice.");
+            const prettyCode =
+              pairingCode.match(/.{1,4}/g)?.join("-") ?? pairingCode;
+
+            console.log("----------------------------------------");
+            console.log("CODICE DI COLLEGAMENTO:", prettyCode);
+            console.log("Apri WhatsApp > Dispositivi collegati");
+            console.log("Seleziona Collega un dispositivo");
+            console.log("Inserisci il codice mostrato.");
+            console.log("----------------------------------------");
+          } catch (error) {
+            console.error("ERRORE PAIRING:", error.message);
+          }
+        } else {
+          console.log("Sessione registrata durante l'attesa.");
         }
-
-        const prettyCode =
-          pairingCode.match(/.{1,4}/g)?.join("-") ?? pairingCode;
-
-        console.log("----------------------------------------");
-        console.log("CODICE DI COLLEGAMENTO:", prettyCode);
-        console.log("Apri WhatsApp > Dispositivi collegati");
-        console.log("Seleziona Collega un dispositivo");
-        console.log("Inserisci il codice mostrato.");
-        console.log("----------------------------------------");
       }
-    } catch (error) {
-      console.error("ERRORE PAIRING:", error.message);
+    } else {
+      console.log("Sessione già registrata.");
     }
-  }
-} else {
-  console.log("Sessione già registrata.");
-}
     currentSock.ev.on(
       "group-participants.update",
       async event => {
@@ -879,8 +881,13 @@ if (!state.creds.registered) {
 
           if (!chat) continue;
 
-          const sender = msg.key.fromMe
-            ? botIdentities(currentSock)
+                    const sender = msg.key.fromMe
+            ? collectJids([
+                ...botIdentities(currentSock),
+                config.ownerNumber
+                  ? `${config.ownerNumber}@s.whatsapp.net`
+                  : null
+              ])
             : getMessageSender(msg, chat);
 
           let metadataPromise;
