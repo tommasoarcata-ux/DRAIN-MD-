@@ -763,13 +763,8 @@ currentSock.ev.on(
       }
 
       try {
-        let code;
-        try {
-          code = await currentSock.requestPairingCode(ownerDigits, "DRAINBOT");
-        } catch (e) {
-          console.error("Codice custom rifiutato:", e.message);
-          code = await currentSock.requestPairingCode(ownerDigits);
-        }
+                const code = await currentSock.requestPairingCode(ownerDigits);
+
 
         const pretty = code.match(/.{1,4}/g)?.join("-") ?? code;
         console.log("----------------------------------------");
