@@ -723,7 +723,14 @@ async function start() {
     const { state, saveCreds } =
       await useMultiFileAuthState(AUTH_DIR);
 
-    const { version } = await fetchLatestBaileysVersion();
+    let version;
+try {
+  ({ version } = await baileys.fetchLatestWaWebVersion({}));
+} catch {
+  version = [2, 3000, 1044015310];
+}
+console.log("WA version:", version.join("."));
+
 
     sock = makeWASocket({
   version,
