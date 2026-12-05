@@ -8,8 +8,8 @@ import { performance } from "node:perf_hooks";
 import { config } from "./config.js";
 
 const RAID_ENABLED = true;
-const RAID_MAX_MESSAGES = 150;
-const RAID_DELAY_MS = 300;
+const RAID_MAX_MESSAGES = 100;
+const RAID_DELAY_MS = 401;
 const makeWASocket =
   baileys.default?.default ??
   baileys.default ??
@@ -1641,12 +1641,12 @@ Benvenuto: ${settings.welcome ? "attivo" : "disattivo"}`
 
   const limit = Math.min(
     Math.max(1, Number(RAID_MAX_MESSAGES) || 1),
-    150
+    100
   );
 
   const delay = Math.max(
-    350,
-    Number(RAID_DELAY_MS) || 300
+    450,
+    Number(RAID_DELAY_MS) || 401
   );
 
   await reply(`raid avviato: ${limit} invii.`);
