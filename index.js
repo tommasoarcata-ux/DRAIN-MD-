@@ -53,6 +53,7 @@ let reconnectTimer;
 let reconnectAttempts = 0;
 let starting = false;
 let pairingCodeRequested = false;
+let pairingFailures = 0;
 let loggedOut = false;
 let sock;
 
@@ -725,106 +726,103 @@ async function start() {
     const { version } = await fetchLatestBaileysVersion();
 
     sock = makeWASocket({
-      version,
-      auth: state,
-      logger: pino({
-        level: process.env.LOG_LEVEL || "silent"
-      }),
-      markOnlineOnConnect: false
-    });
+  version,
+  auth: state,
+  logger: pino({ level: process.env.LOG_LEVEL || "silent" }),
+  browser: baileys.Browsers.ubuntu("Chrome"),
+  printQRInTerminal: false,
+  markOnlineOnConnect: false,
+  syncFullHistory: false
+});
+
 
     const currentSock = sock;
 
     currentSock.ev.on("creds.update", saveCreds);
 
-    currentSock.ev.on(
-      "connection.update",
-      ({ connection, lastDisconnect }) => {
-        if (connection === "open") {
-          reconnectAttempts = 0;
+    
+const ownerDigits = String(config.ownerNumber || "").replace(/\D/g, "");
 
-          if (reconnectTimer) {
-            clearTimeout(reconnectTimer);
-          }
+currentSock.ev.on(
+  "connection.update",
+  async ({ connection, lastDisconnect, qr }) => {
+    // Il codice si chiede quando il socket è pronto (arriva "qr")
+    if (qr && !state.creds.registered && !pairingCodeRequested) {
+      pairingCodeRequested = true;
 
-          reconnectTimer = undefined;
-          console.log("DRAIN BOT collegato.");
-        }
-
-        if (connection === "close") {
-          const code = lastDisconnect?.error?.output?.statusCode;
-
-          console.log("CONNESSIONE CHIUSA:", {
-            code,
-            registered: state.creds.registered,
-            pairingCodeRequested
-          });
-
-          if (code === DisconnectReason.loggedOut) {
-            loggedOut = true;
-            console.error(
-              "Sessione disconnessa da WhatsApp. Cancella data/session e riavvia per ripairare."
-            );
-            return;
-          }
-
-          if (code === DisconnectReason.connectionReplaced) {
-            loggedOut = true;
-            console.error("Connessione sostituita da un'altra sessione.");
-            return;
-          }
-
-          if (!state.creds.registered) {
-            pairingCodeRequested = false;
-            console.log("Pairing non completato. Reset per nuovo codice.");
-          }
-
-          scheduleReconnect();
-        }
+      if (!ownerDigits) {
+        console.error("OWNER_NUMBER non impostato.");
+        return;
       }
-    );
-// --- PAIRING ---
-console.log("PAIRING STATE:", {
-  registered: state.creds.registered,
-  ownerNumber: config.ownerNumber ? "presente" : "MANCANTE"
-});
 
-if (!state.creds.registered) {
-  if (!config.ownerNumber) {
-    console.error("OWNER_NUMBER non impostato.");
-  } else {
-    try {
-      console.log("Attendo la connessione per il pairing...");
+      try {
+        let code;
+        try {
+          code = await currentSock.requestPairingCode(ownerDigits, "DRAINBOT");
+        } catch (e) {
+          console.error("Codice custom rifiutato:", e.message);
+          code = await currentSock.requestPairingCode(ownerDigits);
+        }
 
-      await new Promise(resolve => setTimeout(resolve, 5000));
+        const pretty = code.match(/.{1,4}/g)?.join("-") ?? code;
+        console.log("----------------------------------------");
+        console.log("CODICE DI COLLEGAMENTO:", pretty);
+        console.log("WhatsApp > Dispositivi collegati > Collega un dispositivo");
+        console.log("> Collega con numero di telefono > inserisci il codice");
+        console.log("----------------------------------------");
+      } catch (error) {
+        console.error("ERRORE PAIRING:", error.message);
+        pairingCodeRequested = false;
+      }
+    }
 
+    if (connection === "open") {
+      reconnectAttempts = 0;
+      pairingFailures = 0;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+      console.log("DRAIN BOT collegato.");
+    }
+
+    if (connection === "close") {
+      const code = lastDisconnect?.error?.output?.statusCode;
+      console.log("CONNESSIONE CHIUSA:", { code, registered: state.creds.registered });
+
+      // Mai registrato (405/401 ecc.): azzera la sessione e riprova pulito
       if (!state.creds.registered) {
-        const pairingCode = await currentSock.requestPairingCode(
-          config.ownerNumber,
-          "DRAINBOT"
-        );
+        pairingCodeRequested = false;
+        pairingFailures++;
 
-        if (!pairingCode) {
-          throw new Error("WhatsApp non ha restituito un codice.");
+        currentSock.ev.removeAllListeners("creds.update");
+        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+
+        if (pairingFailures >= 6) {
+          loggedOut = true;
+          console.error("Pairing fallito 6 volte. Aggiorna baileys (vedi sotto).");
+          return;
         }
 
-        const prettyCode =
-          pairingCode.match(/.{1,4}/g)?.join("-") ?? pairingCode;
-
-        console.log("----------------------------------------");
-        console.log("CODICE DI COLLEGAMENTO:", prettyCode);
-        console.log("Apri WhatsApp > Dispositivi collegati");
-        console.log("Seleziona Collega un dispositivo");
-        console.log("Inserisci il codice mostrato.");
-        console.log("----------------------------------------");
+        scheduleReconnect();
+        return;
       }
-    } catch (error) {
-      console.error("ERRORE PAIRING:", error.message);
+
+      if (code === DisconnectReason.loggedOut) {
+        loggedOut = true;
+        console.error("Sessione disconnessa. Cancella data/session e riavvia.");
+        return;
+      }
+
+      if (code === DisconnectReason.connectionReplaced) {
+        loggedOut = true;
+        console.error("Connessione sostituita da un'altra sessione.");
+        return;
+      }
+
+      scheduleReconnect();
     }
   }
-} else {
-  console.log("Sessione già registrata.");
-}
+);
+
     currentSock.ev.on(
       "group-participants.update",
       async event => {
